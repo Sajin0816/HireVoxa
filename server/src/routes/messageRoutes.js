@@ -3,6 +3,8 @@ import { inMemoryStore } from '../services/inMemoryStore.js';
 import { Message } from '../models/Message.js';
 import { getDbMode } from '../config/db.js';
 import { protect } from '../middleware/authMiddleware.js';
+import { createNotificationEvent } from '../controllers/notificationController.js';
+import { sendMessageNotificationEmail } from '../services/emailService.js';
 
 const router = express.Router();
 
@@ -68,13 +70,36 @@ router.post('/', protect, async (req, res, next) => {
     };
 
     const isMongo = getDbMode() === 'mongodb';
+    let newMsg;
     if (isMongo) {
-      const newMsg = await Message.create(payload);
-      return res.status(201).json({ success: true, data: newMsg });
+      newMsg = await Message.create(payload);
     } else {
-      const newMsg = await inMemoryStore.createMessage(payload);
-      return res.status(201).json({ success: true, data: newMsg });
+      newMsg = await inMemoryStore.createMessage(payload);
     }
+
+    // Trigger notification to recipient
+    const recipientRole = senderRole === 'company' ? 'candidate' : 'company';
+    createNotificationEvent({
+      recipientUserId: recipientId,
+      recipientRole,
+      companyId,
+      type: 'MESSAGE_RECEIVED',
+      title: `New message from ${senderName}`,
+      message: content.length > 80 ? `${content.slice(0, 77)}...` : content,
+      link: recipientRole === 'company' ? '/app/messages' : '/candidate/messages'
+    }).catch(err => console.error('[Notification error]', err.message));
+
+    // Dispatch message received email notification safely
+    sendMessageNotificationEmail({
+      sender: req.user,
+      recipientId,
+      recipientName,
+      message: newMsg,
+      conversationId,
+      companyId
+    }).catch(err => console.error('[Message Email Error]', err.message));
+
+    return res.status(201).json({ success: true, data: newMsg });
   } catch (err) {
     next(err);
   }

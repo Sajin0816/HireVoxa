@@ -2,10 +2,28 @@ import { getDbMode } from '../config/db.js';
 import { Job } from '../models/Job.js';
 import { inMemoryStore } from '../services/inMemoryStore.js';
 import { safeRegex } from '../utils/securityUtils.js';
+import { parseSalary, matchesSalaryRange, compareSalary } from '../utils/salaryUtils.js';
+import { matchesExperienceLevel, EXPERIENCE_DEFINITIONS } from '../utils/experienceUtils.js';
 
 export async function getAllJobs(req, res, next) {
   try {
-    const { status, employmentType, search, public: isPublic, skill, seniority, timezone, location, minExperience } = req.query;
+    const {
+      status,
+      employmentType,
+      search,
+      public: isPublic,
+      skill,
+      seniority,
+      timezone,
+      location,
+      minExperience,
+      workMode,
+      freshness,
+      minSalary,
+      maxSalary,
+      experienceLevel,
+      sort
+    } = req.query;
     const page = Math.max(1, Number.parseInt(req.query.page || '1', 10) || 1);
     const limit = Math.min(50, Math.max(1, Number.parseInt(req.query.limit || '20', 10) || 20));
     const mode = getDbMode();
@@ -13,7 +31,22 @@ export async function getAllJobs(req, res, next) {
     const tenantCompanyId = isCompanyUser ? (req.user.companyId || req.user.id) : null;
 
     if (mode === 'in-memory-demo') {
-      const filter = { status: isCompanyUser && !isPublic ? status : undefined, employmentType, search, skill, seniority, timezone, location, minExperience };
+      const filter = {
+        status: isCompanyUser && !isPublic ? status : undefined,
+        employmentType,
+        search,
+        skill,
+        seniority,
+        timezone,
+        location,
+        minExperience,
+        workMode,
+        freshness,
+        minSalary,
+        maxSalary,
+        experienceLevel,
+        sort
+      };
       if (tenantCompanyId && !isPublic) {
         // Company workspace: return strictly this company's jobs
         filter.companyId = tenantCompanyId;
@@ -53,19 +86,135 @@ export async function getAllJobs(req, res, next) {
       const reg = safeRegex(timezone);
       if (reg) query.$or = [{ timezone: reg }, { timeZoneOverlapRequirements: reg }];
     }
-    if (location) {
-      const reg = safeRegex(location);
-      if (reg) query.locationRequirement = reg;
-    }
-    if (minExperience !== undefined && minExperience !== '') query.minimumExperience = { $gte: Number(minExperience) || 0 };
-    if (search) {
-      const reg = safeRegex(search);
-      if (reg) {
-        query.$or = [{ title: reg }, { description: reg }, { requiredSkills: reg }];
+
+    // Work Mode Filter (Remote, Hybrid, On-site) - supports multi-selection
+    if (workMode) {
+      const modes = (Array.isArray(workMode) ? workMode : workMode.split(','))
+        .map(m => m.trim())
+        .filter(Boolean);
+      if (modes.length > 0) {
+        const modeConditions = modes.map(m => ({ workArrangement: safeRegex(`^${m}$`) }));
+        // If 'remote' is selected, also match legacy records defaulting to remote
+        if (modes.some(m => /^remote$/i.test(m))) {
+          modeConditions.push({ workArrangement: { $in: [null, ''] } });
+          modeConditions.push({ locationRequirement: safeRegex('remote') });
+        }
+        query.$and = query.$and || [];
+        query.$and.push({ $or: modeConditions });
       }
     }
 
-    const allJobs = await Job.find(query).sort({ createdAt: -1 });
+    // Job Freshness Filter (24h, 3d, 7d, 30d) based on actual publication timestamp
+    if (freshness && freshness !== 'any') {
+      const now = Date.now();
+      let durationMs = null;
+      if (freshness === '24h' || freshness === '1d' || freshness === '1') durationMs = 24 * 60 * 60 * 1000;
+      else if (freshness === '3d' || freshness === '3') durationMs = 3 * 24 * 60 * 60 * 1000;
+      else if (freshness === '7d' || freshness === '7') durationMs = 7 * 24 * 60 * 60 * 1000;
+      else if (freshness === '30d' || freshness === '30') durationMs = 30 * 24 * 60 * 60 * 1000;
+
+      if (durationMs) {
+        query.createdAt = { $gte: new Date(now - durationMs) };
+      }
+    }
+
+    // Location Filter (country, city, region, remote eligibility)
+    if (location) {
+      const locQ = location.trim();
+      const reg = safeRegex(locQ);
+      if (reg) {
+        query.$and = query.$and || [];
+        if (/^remote$/i.test(locQ)) {
+          query.$and.push({
+            $or: [
+              { locationRequirement: safeRegex('remote') },
+              { workArrangement: safeRegex('^remote$') }
+            ]
+          });
+        } else {
+          query.$and.push({
+            $or: [
+              { locationRequirement: reg },
+              { timezone: reg },
+              { timeZoneOverlapRequirements: reg },
+              { department: reg }
+            ]
+          });
+        }
+      }
+    }
+
+    // Experience Level Filter (Entry Level, Junior, Mid Level, Senior, Lead)
+    if (experienceLevel) {
+      const levels = (Array.isArray(experienceLevel) ? experienceLevel : experienceLevel.split(','))
+        .map(l => l.trim())
+        .filter(Boolean);
+      if (levels.length > 0) {
+        const expConditions = [];
+        for (const lvl of levels) {
+          const def = EXPERIENCE_DEFINITIONS[lvl];
+          if (def) {
+            expConditions.push({ seniority: def.regex });
+            expConditions.push({ title: def.regex });
+            expConditions.push({ minimumExperience: { $gte: def.minExp, $lte: def.maxExp } });
+          } else {
+            expConditions.push({ seniority: safeRegex(lvl) });
+          }
+        }
+        if (expConditions.length > 0) {
+          query.$and = query.$and || [];
+          query.$and.push({ $or: expConditions });
+        }
+      }
+    }
+
+    if (minExperience !== undefined && minExperience !== '') {
+      query.minimumExperience = { $gte: Number(minExperience) || 0 };
+    }
+
+    // Keyword Search
+    if (search) {
+      const reg = safeRegex(search);
+      if (reg) {
+        query.$and = query.$and || [];
+        query.$and.push({
+          $or: [{ title: reg }, { description: reg }, { requiredSkills: reg }, { department: reg }]
+        });
+      }
+    }
+
+    let allJobs = await Job.find(query);
+
+    // Filter by Salary Range (minimum salary, maximum salary)
+    if (minSalary !== undefined || maxSalary !== undefined) {
+      allJobs = allJobs.filter(j => matchesSalaryRange(j, minSalary, maxSalary));
+    }
+
+    // Sort order
+    const sortOrder = sort || 'newest';
+    if (sortOrder === 'oldest') {
+      allJobs.sort((a, b) => new Date(a.createdAt || 0) - new Date(b.createdAt || 0));
+    } else if (sortOrder === 'salary_desc') {
+      allJobs.sort((a, b) => compareSalary(a, b, 'desc'));
+    } else if (sortOrder === 'salary_asc') {
+      allJobs.sort((a, b) => compareSalary(a, b, 'asc'));
+    } else if (sortOrder === 'relevance' && search) {
+      const q = search.toLowerCase();
+      allJobs.sort((a, b) => {
+        const scoreA = (a.title.toLowerCase().includes(q) ? 10 : 0) +
+          ((a.requiredSkills || []).some(s => s.toLowerCase().includes(q)) ? 5 : 0) +
+          (a.description.toLowerCase().includes(q) ? 2 : 0);
+        const scoreB = (b.title.toLowerCase().includes(q) ? 10 : 0) +
+          ((b.requiredSkills || []).some(s => s.toLowerCase().includes(q)) ? 5 : 0) +
+          (b.description.toLowerCase().includes(q) ? 2 : 0);
+        if (scoreB !== scoreA) return scoreB - scoreA;
+        return new Date(b.createdAt || 0) - new Date(a.createdAt || 0);
+      });
+    } else {
+      // Default 'newest'
+      allJobs.sort((a, b) => new Date(b.createdAt || 0) - new Date(a.createdAt || 0));
+    }
+
     const total = allJobs.length;
     const jobs = allJobs.slice((page - 1) * limit, page * limit);
 
@@ -161,6 +310,7 @@ export async function createJob(req, res, next) {
       ? requiredSkills.split(',').map(s => s.trim()).filter(Boolean)
       : [];
 
+    const parsed = parseSalary(budgetRange);
     const jobPayload = {
       title: title.trim(),
       description: description.trim(),
@@ -169,6 +319,10 @@ export async function createJob(req, res, next) {
       minimumExperience: Number(minimumExperience) || 3,
       employmentType: employmentType || 'Full-Time',
       budgetRange: budgetRange.trim(),
+      minSalary: parsed?.min ?? null,
+      maxSalary: parsed?.max ?? null,
+      salaryCurrency: parsed?.currency || 'USD',
+      salaryPeriod: parsed?.period || 'month',
       timeZoneOverlapRequirements: timeZoneOverlapRequirements.trim(),
       locationRequirement: locationRequirement || 'Remote (Latin America)',
       seniority: seniority?.trim() || '',
@@ -213,6 +367,16 @@ export async function updateJob(req, res, next) {
 
     if (updates.requiredSkills && typeof updates.requiredSkills === 'string') {
       updates.requiredSkills = updates.requiredSkills.split(',').map(s => s.trim()).filter(Boolean);
+    }
+
+    if (updates.budgetRange) {
+      const parsed = parseSalary(updates.budgetRange);
+      if (parsed) {
+        updates.minSalary = parsed.min;
+        updates.maxSalary = parsed.max;
+        updates.salaryCurrency = parsed.currency;
+        updates.salaryPeriod = parsed.period;
+      }
     }
 
     if (mode === 'in-memory-demo') {

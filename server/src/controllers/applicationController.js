@@ -14,6 +14,7 @@ import {
   canCandidateWithdraw
 } from '../services/applicationLifecycleService.js';
 import { triggerHiringPlacementFee } from '../services/placementBillingService.js';
+import { sendApplicationSubmittedEmails, sendApplicationStatusEmail } from '../services/emailService.js';
 
 async function findCandidateByUserId(userId) {
   return getDbMode() === 'in-memory-demo'
@@ -156,6 +157,14 @@ export async function submitApplication(req, res, next) {
       message: `${candidate.name} applied for "${job.title}".`,
       link: `/app/applications/${application._id}`
     }).catch(err => console.error('[Notification error]', err.message));
+
+    // Dispatch transactional email notifications safely
+    sendApplicationSubmittedEmails({
+      job,
+      candidate,
+      application,
+      candidateUser: req.user
+    }).catch(err => console.error('[Application Email Error]', err.message));
 
     res.status(201).json({
       success: true,
@@ -393,6 +402,14 @@ export async function updateApplicationStatus(req, res, next) {
       link: `/candidate/applications/${application._id}`
     }).catch(err => console.error('[Notification error]', err.message));
 
+    // Dispatch application status email notification safely
+    sendApplicationStatusEmail({
+      application: updated || application,
+      job,
+      newStatus: targetStatus,
+      reason
+    }).catch(err => console.error('[Application Status Email Error]', err.message));
+
     res.json({
       success: true,
       message: `Application transitioned from "${application.status}" to "${targetStatus}".`,
@@ -474,6 +491,14 @@ export async function withdrawApplication(req, res, next) {
       message: `A candidate has withdrawn their application for "${job?.title || 'Engineering Role'}".`,
       link: `/app/applications/${application._id}`
     }).catch(err => console.error('[Notification error]', err.message));
+
+    // Dispatch application withdrawal email notification safely
+    sendApplicationStatusEmail({
+      application: updated || application,
+      job,
+      newStatus: 'Withdrawn',
+      reason: reason || 'Candidate voluntarily withdrew application'
+    }).catch(err => console.error('[Withdraw Email Error]', err.message));
 
     res.json({
       success: true,

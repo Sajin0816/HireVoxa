@@ -2,6 +2,7 @@ import { test, describe, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   isPreviewDeployment,
+  isDbIsolationEnforced,
   resolveDbName,
   isDemoModeAllowed,
   connectDB,
@@ -23,7 +24,7 @@ describe('Hirevoxa Backend Preview Isolation & Fail-Closed Database Protection',
     await disconnectDB();
   });
 
-  test('1. isPreviewDeployment correctly identifies Preview via VERCEL_ENV or APP_ENV', () => {
+  test('1. isPreviewDeployment correctly identifies Preview via VERCEL_ENV, APP_ENV, PREVIEW, or Vercel URLs', () => {
     process.env.VERCEL_ENV = 'preview';
     assert.equal(isPreviewDeployment(), true);
 
@@ -31,13 +32,53 @@ describe('Hirevoxa Backend Preview Isolation & Fail-Closed Database Protection',
     process.env.APP_ENV = 'preview';
     assert.equal(isPreviewDeployment(), true);
 
-    process.env.VERCEL_ENV = 'production';
     delete process.env.APP_ENV;
+    process.env.PREVIEW = 'true';
+    assert.equal(isPreviewDeployment(), true);
+
+    delete process.env.PREVIEW;
+    process.env.VERCEL_BRANCH_URL = 'https://hirevoxa-server-git-verify-pr-branch.vercel.app';
+    assert.equal(isPreviewDeployment(), true);
+
+    delete process.env.VERCEL_BRANCH_URL;
+    process.env.VERCEL_URL = 'hirevoxa-server-git-verify-final-pr-3ea78a-himmatchouhan50-6334.vercel.app';
+    assert.equal(isPreviewDeployment(), true);
+
+    delete process.env.VERCEL_URL;
+    process.env.VERCEL_GIT_COMMIT_REF = 'verify/final-pre-production-confirmation';
+    assert.equal(isPreviewDeployment(), true);
+
+    // Production environment checks
+    process.env.VERCEL_ENV = 'production';
+    process.env.VERCEL_GIT_COMMIT_REF = 'main';
+    process.env.VERCEL_URL = 'hirevoxa-server.vercel.app';
+    delete process.env.APP_ENV;
+    delete process.env.PREVIEW;
+    delete process.env.VERCEL_BRANCH_URL;
     assert.equal(isPreviewDeployment(), false);
 
     delete process.env.VERCEL_ENV;
+    delete process.env.VERCEL_GIT_COMMIT_REF;
+    delete process.env.VERCEL_URL;
     process.env.NODE_ENV = 'development';
     assert.equal(isPreviewDeployment(), false);
+  });
+
+  test('1b. isDbIsolationEnforced correctly returns true in Preview or when targeting hirevoxa_qa', () => {
+    // When in Preview
+    process.env.VERCEL_ENV = 'preview';
+    process.env.MONGODB_DB_NAME = 'hirevoxa_qa';
+    assert.equal(isDbIsolationEnforced(), true);
+
+    // When running locally with explicit hirevoxa_qa
+    delete process.env.VERCEL_ENV;
+    process.env.MONGODB_DB_NAME = 'hirevoxa_qa';
+    assert.equal(isDbIsolationEnforced(), true);
+
+    // When running in production with default database hirevoxa
+    process.env.VERCEL_ENV = 'production';
+    delete process.env.MONGODB_DB_NAME;
+    assert.equal(isDbIsolationEnforced(), false);
   });
 
   test('2. Preview with MONGODB_DB_NAME=hirevoxa_qa successfully resolves QA database name', () => {

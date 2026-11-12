@@ -1,4 +1,5 @@
 import mongoose from 'mongoose';
+import { parseSalary } from '../utils/salaryUtils.js';
 
 const jobSchema = new mongoose.Schema(
   {
@@ -18,6 +19,10 @@ const jobSchema = new mongoose.Schema(
       default: 'Full-Time'
     },
     budgetRange: { type: String, required: true, trim: true },
+    minSalary: { type: Number, default: null, index: true },
+    maxSalary: { type: Number, default: null, index: true },
+    salaryCurrency: { type: String, default: 'USD' },
+    salaryPeriod: { type: String, default: 'month' },
     timeZoneOverlapRequirements: { type: String, required: true, trim: true },
     locationRequirement: { type: String, default: 'Remote (Latin America)' },
     status: {
@@ -50,5 +55,18 @@ const jobSchema = new mongoose.Schema(
 jobSchema.index({ companyId: 1, status: 1 });
 jobSchema.index({ status: 1 });
 jobSchema.index({ requiredSkills: 1 });
+
+jobSchema.pre('save', function (next) {
+  if (this.budgetRange && (this.minSalary == null || this.maxSalary == null)) {
+    const parsed = parseSalary(this.budgetRange);
+    if (parsed) {
+      this.minSalary = parsed.min;
+      this.maxSalary = parsed.max;
+      this.salaryCurrency = parsed.currency;
+      this.salaryPeriod = parsed.period;
+    }
+  }
+  next();
+});
 
 export const Job = mongoose.models.Job || mongoose.model('Job', jobSchema);

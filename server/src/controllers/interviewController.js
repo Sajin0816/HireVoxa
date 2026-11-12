@@ -3,6 +3,7 @@ import { Interview } from '../models/Interview.js';
 import { Application } from '../models/Application.js';
 import { inMemoryStore } from '../services/inMemoryStore.js';
 import { createNotificationEvent } from './notificationController.js';
+import { sendInterviewInvitationEmail, sendInterviewStatusEmail } from '../services/emailService.js';
 
 export async function getAllInterviews(req, res, next) {
   try {
@@ -156,6 +157,13 @@ export async function createInterview(req, res, next) {
       link: applicationId ? `/candidate/applications/${applicationId}` : '/candidate/jobs'
     }).catch(err => console.error('[Notification error]', err.message));
 
+    // Dispatch interview invitation email safely
+    sendInterviewInvitationEmail({
+      interview: created,
+      candidateName,
+      jobTitle
+    }).catch(err => console.error('[Interview Invitation Email Error]', err.message));
+
     res.status(201).json({
       success: true,
       message: 'Interview request scheduled successfully',
@@ -209,6 +217,14 @@ export async function updateInterview(req, res, next) {
         link: isCandidate ? `/app/interviews` : `/candidate/jobs`
       }).catch(err => console.error('[Notification error]', err.message));
 
+      // Dispatch interview status email safely
+      sendInterviewStatusEmail({
+        interview: updated || existing,
+        actorRole: req.user?.role || 'company',
+        status: status || updated?.status,
+        reason: notes
+      }).catch(err => console.error('[Interview Status Email Error]', err.message));
+
       return res.json({
         success: true,
         message: 'Interview status updated successfully',
@@ -244,6 +260,14 @@ export async function updateInterview(req, res, next) {
       link: isCandidate ? `/app/interviews` : `/candidate/jobs`
     }).catch(err => console.error('[Notification error]', err.message));
 
+    // Dispatch interview status email safely
+    sendInterviewStatusEmail({
+      interview: updated || existing,
+      actorRole: req.user?.role || 'company',
+      status: status || updated?.status,
+      reason: notes
+    }).catch(err => console.error('[Interview Status Email Error]', err.message));
+
     res.json({
       success: true,
       message: 'Interview status updated successfully',
@@ -270,6 +294,15 @@ export async function deleteInterview(req, res, next) {
         return res.status(403).json({ success: false, error: 'Access denied: You cannot delete another organization\'s interview.' });
       }
       await inMemoryStore.deleteInterview(id, effectiveCompanyId);
+
+      // Dispatch interview cancellation email safely
+      sendInterviewStatusEmail({
+        interview: existing,
+        actorRole: req.user?.role || 'company',
+        status: 'Cancelled',
+        reason: 'Interview cancelled by coordinator'
+      }).catch(err => console.error('[Interview Cancel Email Error]', err.message));
+
       return res.json({
         success: true,
         message: 'Interview deleted successfully',
@@ -287,6 +320,15 @@ export async function deleteInterview(req, res, next) {
     }
 
     await Interview.findByIdAndDelete(id);
+
+    // Dispatch interview cancellation email safely
+    sendInterviewStatusEmail({
+      interview: existing,
+      actorRole: req.user?.role || 'company',
+      status: 'Cancelled',
+      reason: 'Interview cancelled by coordinator'
+    }).catch(err => console.error('[Interview Cancel Email Error]', err.message));
+
     res.json({
       success: true,
       message: 'Interview deleted successfully',
