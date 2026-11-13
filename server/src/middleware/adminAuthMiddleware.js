@@ -1,33 +1,126 @@
 import { AuditLog } from '../models/AuditLog.js';
+import { User } from '../models/User.js';
 import { inMemoryStore } from '../services/inMemoryStore.js';
-import { getDbMode } from '../config/db.js';
+import { getDbMode, isDemoModeAllowed } from '../config/db.js';
+import {
+  ADMIN_ROLES,
+  PERMISSIONS,
+  normalizeAdminRole,
+  hasPermission,
+  redactSensitiveFields
+} from '../config/permissions.js';
+
+export { ADMIN_ROLES, PERMISSIONS, normalizeAdminRole, hasPermission, redactSensitiveFields };
 
 /**
- * Ensures user has an active admin role.
+ * Ensures user has an active platform admin role via live database check on EVERY request.
+ * Completely ignores stale or forged role/adminRole claims inside JWT token payloads.
+ * Suspended or demoted accounts are immediately rejected on the very next request.
  */
-export const requireAdmin = (req, res, next) => {
-  if (!req.user || req.user.role !== 'admin') {
+export const requireAdmin = async (req, res, next) => {
+  if (!req.user || !req.user.id) {
     const error = 'Access denied: platform administration privileges required.';
     return res.status(403).json({ success: false, error, message: error });
   }
 
-  if (req.user.status === 'suspended') {
-    const error = 'Admin account is suspended. Access revoked.';
-    return res.status(403).json({ success: false, error, message: error });
-  }
+  try {
+    const mode = getDbMode();
+    let liveUser = null;
 
-  next();
+    if (mode === 'mongodb') {
+      liveUser = await User.findById(req.user.id).select('status role adminRole email name');
+    } else if (mode === 'in-memory-demo' && isDemoModeAllowed()) {
+      liveUser = inMemoryStore.users?.find(
+        (u) => String(u._id) === String(req.user.id) || String(u.id) === String(req.user.id)
+      );
+    } else {
+      return res.status(503).json({
+        success: false,
+        error: 'Database service unavailable. Demo mode is disabled in this environment.'
+      });
+    }
+
+    if (!liveUser) {
+      const error = 'Access denied: platform administration privileges required.';
+      return res.status(403).json({ success: false, error, message: error });
+    }
+
+    // Live role validation: ignore JWT claim; verify authoritative database role
+    if (liveUser.role !== 'admin') {
+      const error = 'Access denied: platform administration privileges required.';
+      return res.status(403).json({ success: false, error, message: error });
+    }
+
+    // Live status validation: suspended accounts are immediately rejected
+    if (liveUser.status === 'suspended') {
+      const error = 'Admin account is suspended. Access revoked.';
+      return res.status(403).json({ success: false, error, message: error });
+    }
+
+    const normalizedRole = normalizeAdminRole(liveUser.adminRole);
+    if (!normalizedRole) {
+      const error = 'Access denied: unrecognized administrator role.';
+      return res.status(403).json({ success: false, error, message: error });
+    }
+
+    // Bind authoritative live database attributes to request
+    req.user.role = liveUser.role;
+    req.user.adminRole = normalizedRole;
+    req.user.status = liveUser.status;
+    req.adminUser = liveUser;
+
+    next();
+  } catch (err) {
+    console.error('[Admin Auth Error] Failed live database verification:', err.message);
+    return res.status(500).json({
+      success: false,
+      error: 'Authentication verification failure.'
+    });
+  }
 };
 
-export const requireAdminRole = (...allowedRoles) => {
+/**
+ * Enforces fine-grained, table-driven permission requirements on administrative routes.
+ */
+export const requirePermission = (permission) => {
   return (req, res, next) => {
     if (!req.user || req.user.role !== 'admin') {
       const error = 'Access denied: platform administration privileges required.';
       return res.status(403).json({ success: false, error, message: error });
     }
 
-    const currentAdminRole = req.user.adminRole || 'owner';
-    if (!allowedRoles.includes(currentAdminRole)) {
+    if (req.user.status === 'suspended') {
+      const error = 'Admin account is suspended. Access revoked.';
+      return res.status(403).json({ success: false, error, message: error });
+    }
+
+    const currentAdminRole = req.user.adminRole;
+    if (!hasPermission(currentAdminRole, permission)) {
+      let error = `Access denied: action requires '${permission}' administrative permission.`;
+      if (currentAdminRole === ADMIN_ROLES.ANALYST) {
+        error = `Access denied: Read-only Analysts cannot perform write/mutation operations. Requires '${permission}' permission.`;
+      }
+      return res.status(403).json({ success: false, error, message: error });
+    }
+
+    next();
+  };
+};
+
+/**
+ * Backward-compatible role-based guard mapping to canonical roles.
+ */
+export const requireAdminRole = (...allowedRoles) => {
+  const normalizedAllowed = allowedRoles.map((r) => normalizeAdminRole(r)).filter(Boolean);
+
+  return (req, res, next) => {
+    if (!req.user || req.user.role !== 'admin') {
+      const error = 'Access denied: platform administration privileges required.';
+      return res.status(403).json({ success: false, error, message: error });
+    }
+
+    const currentAdminRole = req.user.adminRole;
+    if (!normalizedAllowed.includes(currentAdminRole)) {
       const error = `Access denied: action requires [${allowedRoles.join(' or ')}] administrative permissions.`;
       return res.status(403).json({ success: false, error, message: error });
     }
@@ -36,14 +129,17 @@ export const requireAdminRole = (...allowedRoles) => {
   };
 };
 
+/**
+ * Restricts state-mutating operations for read-only Analysts.
+ */
 export const requireAdminWrite = (req, res, next) => {
   if (!req.user || req.user.role !== 'admin') {
     const error = 'Access denied: platform administration privileges required.';
     return res.status(403).json({ success: false, error, message: error });
   }
 
-  const currentAdminRole = req.user.adminRole || 'owner';
-  if (currentAdminRole === 'analyst') {
+  const currentAdminRole = req.user.adminRole;
+  if (currentAdminRole === ADMIN_ROLES.ANALYST) {
     const error = 'Access denied: Read-only Analysts cannot perform state-mutating operations.';
     return res.status(403).json({ success: false, error, message: error });
   }
@@ -94,7 +190,7 @@ export const logAdminAction = async ({
     const mode = getDbMode();
     if (mode === 'mongodb') {
       await AuditLog.create(logEntry);
-    } else {
+    } else if (mode === 'in-memory-demo' && isDemoModeAllowed()) {
       await inMemoryStore.createAuditLog(logEntry);
     }
   } catch (err) {

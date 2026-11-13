@@ -3,6 +3,15 @@
 import bcrypt from 'bcryptjs';
 import { randomUUID } from 'crypto';
 import { seedCandidates, seedJobs, seedInterviews } from '../seed/seedData.js';
+import { parseSalary, matchesSalaryRange, compareSalary } from '../utils/salaryUtils.js';
+import { matchesExperienceLevel } from '../utils/experienceUtils.js';
+import { isDemoModeAllowed } from '../config/db.js';
+
+export function assertDemoAllowed() {
+  if (!isDemoModeAllowed()) {
+    throw new Error('[Hirevoxa Security Error] In-memory store and demo accounts are permanently disabled in production and cloud environments.');
+  }
+}
 
 // Pre-hashed password for "password123"
 const defaultHashedPassword = bcrypt.hashSync('password123', 10);
@@ -315,7 +324,7 @@ class InMemoryStore {
       moderationHistory: j.moderationHistory || []
     }));
     this.interviews = JSON.parse(JSON.stringify(seedInterviews));
-    this.users = JSON.parse(JSON.stringify(defaultUsers));
+    this._users = JSON.parse(JSON.stringify(defaultUsers));
     this.companies = JSON.parse(JSON.stringify(defaultCompanies));
     this.auditLogs = JSON.parse(JSON.stringify(defaultAuditLogs));
     this.supportTickets = JSON.parse(JSON.stringify(defaultSupportTickets));
@@ -359,6 +368,7 @@ class InMemoryStore {
     this.resumes = [];
     this.resumeFiles = new Map();
     this.notifications = [];
+    this.invitations = [];
   }
 
   reset() {
@@ -371,7 +381,7 @@ class InMemoryStore {
       moderationHistory: j.moderationHistory || []
     }));
     this.interviews = JSON.parse(JSON.stringify(seedInterviews));
-    this.users = JSON.parse(JSON.stringify(defaultUsers));
+    this._users = JSON.parse(JSON.stringify(defaultUsers));
     this.companies = JSON.parse(JSON.stringify(defaultCompanies));
     this.auditLogs = JSON.parse(JSON.stringify(defaultAuditLogs));
     this.supportTickets = JSON.parse(JSON.stringify(defaultSupportTickets));
@@ -415,18 +425,69 @@ class InMemoryStore {
     this.resumes = [];
     this.resumeFiles = new Map();
     this.notifications = [];
+    this.invitations = [];
+  }
+
+  get users() {
+    assertDemoAllowed();
+    return this._users;
+  }
+
+  set users(val) {
+    this._users = val;
+  }
+
+  // Invitation methods
+  async createAdminInvitation(data) {
+    assertDemoAllowed();
+    const inv = {
+      _id: `inv-${randomUUID()}`,
+      status: 'pending',
+      createdAt: new Date(),
+      updatedAt: new Date(),
+      ...data
+    };
+    this.invitations.push(inv);
+    return inv;
+  }
+
+  async findAdminInvitationById(id) {
+    assertDemoAllowed();
+    return this.invitations.find((i) => String(i._id) === String(id)) || null;
+  }
+
+  async findAdminInvitationByHash(tokenHash) {
+    assertDemoAllowed();
+    return this.invitations.find((i) => i.tokenHash === tokenHash) || null;
+  }
+
+  async findAdminInvitations() {
+    assertDemoAllowed();
+    return [...this.invitations];
+  }
+
+  async updateAdminInvitation(id, updates) {
+    assertDemoAllowed();
+    const inv = this.invitations.find((i) => String(i._id) === String(id));
+    if (inv) {
+      Object.assign(inv, updates, { updatedAt: new Date() });
+    }
+    return inv;
   }
 
   // User methods
   async findUserByEmail(email) {
-    return this.users.find(u => (u.email || '').trim().toLowerCase() === String(email || '').trim().toLowerCase()) || null;
+    assertDemoAllowed();
+    return this._users.find(u => (u.email || '').trim().toLowerCase() === String(email || '').trim().toLowerCase()) || null;
   }
 
   async findUserById(id) {
-    return this.users.find(u => u._id === id) || null;
+    assertDemoAllowed();
+    return this._users.find(u => u._id === id) || null;
   }
 
   async createUser(userData) {
+    assertDemoAllowed();
     const salt = await bcrypt.genSalt(10);
     const hashedPassword = await bcrypt.hash(userData.password, salt);
     const userId = `usr-${randomUUID()}`;
@@ -580,22 +641,109 @@ class InMemoryStore {
     }
     if (filter.seniority) result = result.filter(j => (j.seniority || '').toLowerCase() === filter.seniority.toLowerCase());
     if (filter.timezone) result = result.filter(j => (j.timezone || j.timeZoneOverlapRequirements || '').toLowerCase().includes(filter.timezone.toLowerCase()));
-    if (filter.location) result = result.filter(j => (j.locationRequirement || '').toLowerCase().includes(filter.location.toLowerCase()));
+
+    // Location filter (handles country, city/region, remote eligibility)
+    if (filter.location) {
+      const locQ = filter.location.trim().toLowerCase();
+      result = result.filter(j => {
+        const req = (j.locationRequirement || '').toLowerCase();
+        const tz = (j.timezone || j.timeZoneOverlapRequirements || '').toLowerCase();
+        const dept = (j.department || '').toLowerCase();
+        const country = (j.country || '').toLowerCase();
+        const city = (j.city || '').toLowerCase();
+
+        if (locQ === 'remote') {
+          return req.includes('remote') || (j.workArrangement || '').toLowerCase() === 'remote';
+        }
+        return req.includes(locQ) || tz.includes(locQ) || country.includes(locQ) || city.includes(locQ) || dept.includes(locQ);
+      });
+    }
+
+    // Work Mode filter (Remote, Hybrid, On-site) - supports multi-selection
+    if (filter.workMode) {
+      const modes = (Array.isArray(filter.workMode) ? filter.workMode : filter.workMode.split(','))
+        .map(m => m.trim().toLowerCase())
+        .filter(Boolean);
+      if (modes.length > 0) {
+        result = result.filter(j => {
+          const arr = (j.workArrangement || 'Remote').toLowerCase();
+          if (modes.includes(arr)) return true;
+          // Legacy support: if job has no explicit workArrangement and 'remote' is selected
+          if (modes.includes('remote') && (!j.workArrangement || (j.locationRequirement || '').toLowerCase().includes('remote'))) {
+            return true;
+          }
+          return false;
+        });
+      }
+    }
+
+    // Job Freshness filter (24h, 3d, 7d, 30d) based on actual createdAt publication timestamp
+    if (filter.freshness && filter.freshness !== 'any') {
+      const now = Date.now();
+      let durationMs = null;
+      if (filter.freshness === '24h' || filter.freshness === '1d' || filter.freshness === '1') durationMs = 24 * 60 * 60 * 1000;
+      else if (filter.freshness === '3d' || filter.freshness === '3') durationMs = 3 * 24 * 60 * 60 * 1000;
+      else if (filter.freshness === '7d' || filter.freshness === '7') durationMs = 7 * 24 * 60 * 60 * 1000;
+      else if (filter.freshness === '30d' || filter.freshness === '30') durationMs = 30 * 24 * 60 * 60 * 1000;
+
+      if (durationMs) {
+        const cutoff = new Date(now - durationMs);
+        result = result.filter(j => new Date(j.createdAt || j.updatedAt || 0) >= cutoff);
+      }
+    }
+
+    // Experience Level filter (Entry Level, Junior, Mid Level, Senior, Lead)
+    if (filter.experienceLevel) {
+      result = result.filter(j => matchesExperienceLevel(j, filter.experienceLevel));
+    }
+
+    // Direct minimum experience years filter
     if (filter.minExperience !== undefined && filter.minExperience !== '') {
       const minExperience = Number(filter.minExperience);
       if (Number.isFinite(minExperience)) result = result.filter(j => Number(j.minimumExperience) >= minExperience);
     }
 
+    // Salary Range filter (minimum salary, maximum salary)
+    if (filter.minSalary !== undefined || filter.maxSalary !== undefined) {
+      result = result.filter(j => matchesSalaryRange(j, filter.minSalary, filter.maxSalary));
+    }
+
+    // Search query
     if (filter.search) {
       const q = filter.search.toLowerCase();
       result = result.filter(j =>
         j.title.toLowerCase().includes(q) ||
         j.description.toLowerCase().includes(q) ||
-        j.requiredSkills.some(s => s.toLowerCase().includes(q))
+        (j.requiredSkills || []).some(s => s.toLowerCase().includes(q))
       );
     }
 
-    return result.sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
+    // Sort order
+    const sort = filter.sort || 'newest';
+    if (sort === 'oldest') {
+      result.sort((a, b) => new Date(a.createdAt || 0) - new Date(b.createdAt || 0));
+    } else if (sort === 'salary_desc') {
+      result.sort((a, b) => compareSalary(a, b, 'desc'));
+    } else if (sort === 'salary_asc') {
+      result.sort((a, b) => compareSalary(a, b, 'asc'));
+    } else if (sort === 'relevance' && filter.search) {
+      const q = filter.search.toLowerCase();
+      result.sort((a, b) => {
+        const scoreA = (a.title.toLowerCase().includes(q) ? 10 : 0) +
+          ((a.requiredSkills || []).some(s => s.toLowerCase().includes(q)) ? 5 : 0) +
+          (a.description.toLowerCase().includes(q) ? 2 : 0);
+        const scoreB = (b.title.toLowerCase().includes(q) ? 10 : 0) +
+          ((b.requiredSkills || []).some(s => s.toLowerCase().includes(q)) ? 5 : 0) +
+          (b.description.toLowerCase().includes(q) ? 2 : 0);
+        if (scoreB !== scoreA) return scoreB - scoreA;
+        return new Date(b.createdAt || 0) - new Date(a.createdAt || 0);
+      });
+    } else {
+      // Default: 'newest'
+      result.sort((a, b) => new Date(b.createdAt || 0) - new Date(a.createdAt || 0));
+    }
+
+    return result;
   }
 
   async findJobById(id) {
@@ -603,15 +751,20 @@ class InMemoryStore {
   }
 
   async createJob(jobData) {
+    const parsed = parseSalary(jobData.budgetRange);
     const newJob = {
       _id: `job-${randomUUID()}`,
       ...jobData,
+      minSalary: jobData.minSalary ?? parsed?.min ?? null,
+      maxSalary: jobData.maxSalary ?? parsed?.max ?? null,
+      salaryCurrency: jobData.salaryCurrency || parsed?.currency || 'USD',
+      salaryPeriod: jobData.salaryPeriod || parsed?.period || 'month',
       companyId: jobData.companyId || 'usr-company-001',
       postedBy: jobData.postedBy || 'usr-company-001',
       status: jobData.status || 'Open',
       createdAt: new Date(),
       updatedAt: new Date(),
-       isDemoRecord: false
+      isDemoRecord: false
     };
     this.jobs.unshift(newJob);
     return newJob;

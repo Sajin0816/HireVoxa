@@ -1,4 +1,5 @@
-import { getDbMode } from '../config/db.js';
+import crypto from 'crypto';
+import { getDbMode, isDemoModeAllowed } from '../config/db.js';
 import { User } from '../models/User.js';
 import { Company } from '../models/Company.js';
 import { Job } from '../models/Job.js';
@@ -7,8 +8,20 @@ import { Interview } from '../models/Interview.js';
 import { AuditLog } from '../models/AuditLog.js';
 import { SupportTicket } from '../models/SupportTicket.js';
 import { AdminSetting } from '../models/AdminSetting.js';
+import { AdminInvitation } from '../models/AdminInvitation.js';
 import { inMemoryStore } from '../services/inMemoryStore.js';
 import { safeRegex } from '../utils/securityUtils.js';
+import {
+  ADMIN_ROLES,
+  PERMISSIONS,
+  normalizeAdminRole,
+  hasPermission,
+  redactSensitiveFields,
+  SUPER_ADMIN_MONGO_CRITERIA,
+  isSuperAdminUser
+} from '../config/permissions.js';
+import { resolveFrontendBaseUrl, isEmailConfigured } from '../config/email.js';
+import { sendAdminInvitationEmail } from '../services/emailService.js';
 
 // Helper to record audit logs in append-only manner
 export async function recordAudit(req, { action, targetType, targetId, outcome = 'SUCCESS', metadata = {} }) {
@@ -155,6 +168,14 @@ export async function getAdminSummary(req, res, next) {
 export async function getAdminUsers(req, res, next) {
   try {
     const { role, adminRole, status, search } = req.query;
+
+    if (role === 'admin') {
+      return res.status(403).json({
+        success: false,
+        message: 'Administrative accounts must be queried through Team Management (/api/admin/team).'
+      });
+    }
+
     const page = Math.max(1, Number.parseInt(req.query.page || '1', 10) || 1);
     const limit = Math.min(100, Math.max(1, Number.parseInt(req.query.limit || '20', 10) || 20));
     const mode = getDbMode();
@@ -165,7 +186,11 @@ export async function getAdminUsers(req, res, next) {
     }
 
     const query = {};
-    if (role) query.role = role;
+    if (role) {
+      query.role = role;
+    } else {
+      query.role = { $ne: 'admin' };
+    }
     if (adminRole) query.adminRole = adminRole;
     if (status) query.status = status;
     if (search) {
@@ -176,11 +201,13 @@ export async function getAdminUsers(req, res, next) {
     }
 
     const total = await User.countDocuments(query);
-    const users = await User.find(query)
+    const rawUsers = await User.find(query)
       .select('-password')
       .sort({ createdAt: -1 })
       .skip((page - 1) * limit)
       .limit(limit);
+
+    const users = rawUsers.map((u) => redactSensitiveFields(u, req.user.adminRole));
 
     res.json({
       success: true,
@@ -206,8 +233,14 @@ export async function getAdminUserById(req, res, next) {
       if (!user) {
         return res.status(404).json({ success: false, message: 'User not found' });
       }
+      if (user.role === 'admin') {
+        return res.status(403).json({
+          success: false,
+          message: 'Administrative accounts must be viewed through Team Management.'
+        });
+      }
       const { password, ...safeUser } = user;
-      return res.json({ success: true, mode, user: safeUser });
+      return res.json({ success: true, mode, user: redactSensitiveFields(safeUser, req.user.adminRole) });
     }
 
     const user = await User.findById(id).select('-password');
@@ -215,7 +248,14 @@ export async function getAdminUserById(req, res, next) {
       return res.status(404).json({ success: false, message: 'User not found' });
     }
 
-    res.json({ success: true, mode, user });
+    if (user.role === 'admin') {
+      return res.status(403).json({
+        success: false,
+        message: 'Administrative accounts must be viewed through Team Management.'
+      });
+    }
+
+    res.json({ success: true, mode, user: redactSensitiveFields(user, req.user.adminRole) });
   } catch (error) {
     next(error);
   }
@@ -250,22 +290,12 @@ export async function updateUserStatus(req, res, next) {
       return res.status(404).json({ success: false, message: 'User not found.' });
     }
 
-    // Safeguard: Only platform owner can suspend another administrator
-    if (targetUser.role === 'admin' && req.user.adminRole !== 'owner') {
-      return res.status(403).json({ success: false, message: 'Only a Platform Owner can modify administrator account status.' });
-    }
-
-    // Safeguard: Last platform owner protection
-    if (targetUser.adminRole === 'owner' && status === 'suspended') {
-      let activeOwnerCount = 0;
-      if (mode === 'in-memory-demo') {
-        activeOwnerCount = inMemoryStore.users.filter(u => u.adminRole === 'owner' && (u.status || 'active') === 'active').length;
-      } else {
-        activeOwnerCount = await User.countDocuments({ adminRole: 'owner', status: 'active' });
-      }
-      if (activeOwnerCount <= 1) {
-        return res.status(400).json({ success: false, message: 'Cannot suspend the last active Platform Owner account.' });
-      }
+    // Safeguard: Administrative accounts must only be managed via Team Management
+    if (targetUser.role === 'admin') {
+      return res.status(403).json({
+        success: false,
+        message: 'Administrative accounts cannot be modified through generic user endpoints. Use Team Management.'
+      });
     }
 
     let updatedUser = null;
@@ -291,33 +321,18 @@ export async function updateUserStatus(req, res, next) {
     res.json({
       success: true,
       message: `User account has been ${status === 'suspended' ? 'suspended' : 'reactivated'}.`,
-      user: updatedUser
+      user: redactSensitiveFields(updatedUser, req.user.adminRole)
     });
   } catch (error) {
     next(error);
   }
 }
 
-// Change User Role / Admin Role (Owner only)
+// Change User Role / Admin Role
 export async function updateUserRole(req, res, next) {
   try {
     const { id } = req.params;
     const { role, adminRole } = req.body;
-    const adminId = req.user._id || req.user.id;
-
-    if (req.user.adminRole !== 'owner') {
-      return res.status(403).json({ success: false, message: 'Privilege escalation rejected: Only Platform Owners can modify roles.' });
-    }
-
-    const validRoles = ['candidate', 'company', 'admin'];
-    const validAdminRoles = ['owner', 'ops_admin', 'analyst', null];
-
-    if (role && !validRoles.includes(role)) {
-      return res.status(400).json({ success: false, message: 'Invalid role.' });
-    }
-    if (adminRole !== undefined && !validAdminRoles.includes(adminRole)) {
-      return res.status(400).json({ success: false, message: 'Invalid adminRole.' });
-    }
 
     const mode = getDbMode();
     let targetUser = null;
@@ -331,25 +346,45 @@ export async function updateUserRole(req, res, next) {
       return res.status(404).json({ success: false, message: 'User not found.' });
     }
 
-    // Last owner demotion safeguard
-    if (targetUser.adminRole === 'owner' && (role !== 'admin' || (adminRole && adminRole !== 'owner'))) {
+    // Last owner / Super Admin demotion safeguard
+    if (
+      isSuperAdminUser(targetUser) &&
+      (role !== 'admin' || (adminRole !== undefined && !isSuperAdminUser(role, adminRole)))
+    ) {
       let activeOwnerCount = 0;
       if (mode === 'in-memory-demo') {
-        activeOwnerCount = inMemoryStore.users.filter(u => u.adminRole === 'owner' && (u.status || 'active') === 'active').length;
+        activeOwnerCount = (inMemoryStore.users || []).filter(
+          (u) => isSuperAdminUser(u) && (u.status || 'active') === 'active'
+        ).length;
       } else {
-        activeOwnerCount = await User.countDocuments({ adminRole: 'owner', status: 'active' });
+        activeOwnerCount = await User.countDocuments({
+          ...SUPER_ADMIN_MONGO_CRITERIA,
+          status: 'active'
+        });
       }
       if (activeOwnerCount <= 1) {
         return res.status(400).json({ success: false, message: 'Cannot demote the last remaining Platform Owner.' });
       }
     }
 
+    // Safeguard: Generic user role endpoints must refuse to act on admins or assign admin roles
+    if (targetUser.role === 'admin' || role === 'admin' || adminRole !== undefined) {
+      return res.status(403).json({
+        success: false,
+        message: 'Administrative accounts cannot be modified through generic user endpoints. Use Team Management.'
+      });
+    }
+
+    const validRoles = ['candidate', 'company'];
+    if (role && !validRoles.includes(role)) {
+      return res.status(400).json({ success: false, message: 'Invalid role.' });
+    }
+
     let updatedUser = null;
     if (mode === 'in-memory-demo') {
-      updatedUser = await inMemoryStore.updateUserAdminRole(id, { role, adminRole });
+      updatedUser = await inMemoryStore.updateUserAdminRole(id, { role });
     } else {
       if (role) targetUser.role = role;
-      if (adminRole !== undefined) targetUser.adminRole = adminRole;
       await targetUser.save();
       updatedUser = targetUser.toObject();
       delete updatedUser.password;
@@ -650,8 +685,8 @@ export async function getAdminApplications(req, res, next) {
         .limit(limit);
     }
 
-    // Operational privacy: mask sensitive internal feedback notes unless owner
-    const isOwner = req.user?.adminRole === 'owner';
+    // Operational privacy: mask sensitive internal feedback notes unless owner / super_admin
+    const isOwner = req.user?.adminRole === 'owner' || normalizeAdminRole(req.user?.adminRole) === ADMIN_ROLES.SUPER_ADMIN;
     const applications = rawApps.map(app => {
       const doc = typeof app.toObject === 'function' ? app.toObject() : { ...app };
       if (!isOwner && doc.feedbackNotes) {
@@ -942,7 +977,7 @@ export async function getAdminSettings(req, res, next) {
 
 export async function updateAdminSettings(req, res, next) {
   try {
-    if (req.user.adminRole !== 'owner') {
+    if (req.user.adminRole !== 'owner' && normalizeAdminRole(req.user.adminRole) !== ADMIN_ROLES.SUPER_ADMIN) {
       return res.status(403).json({ success: false, message: 'Only Platform Owners can update platform settings.' });
     }
 
@@ -1118,3 +1153,702 @@ export async function exportReportCsv(req, res, next) {
     next(error);
   }
 }
+
+// ==========================================
+// 8. Team Management & Cryptographic Invitations
+// ==========================================
+
+/**
+ * Invite a new platform administrator with cryptographic time-limited single-use token.
+ */
+export async function inviteTeamMember(req, res, next) {
+  try {
+    const { email, role, inviterPassword } = req.body;
+
+    if (!email || typeof email !== 'string') {
+      return res.status(400).json({ success: false, message: 'Valid email address is required.' });
+    }
+
+    const normalizedEmail = email.trim().toLowerCase();
+    if (!normalizedEmail || !normalizedEmail.includes('@')) {
+      return res.status(400).json({ success: false, message: 'A valid email format is required.' });
+    }
+
+    const targetRole = normalizeAdminRole(role);
+    if (!targetRole || !Object.values(ADMIN_ROLES).includes(targetRole)) {
+      return res.status(400).json({
+        success: false,
+        message: `Invalid administrator role. Allowed roles: ${Object.values(ADMIN_ROLES).join(', ')}`
+      });
+    }
+
+    const mode = getDbMode();
+
+    // Role Escalation Rule: Only a Super Admin can invite another Super Admin, requiring password re-entry
+    if (targetRole === ADMIN_ROLES.SUPER_ADMIN) {
+      if (req.user.adminRole !== ADMIN_ROLES.SUPER_ADMIN) {
+        return res.status(403).json({
+          success: false,
+          message: 'Only an active Super Admin can invite another Super Admin.'
+        });
+      }
+
+      if (!inviterPassword || typeof inviterPassword !== 'string') {
+        return res.status(401).json({
+          success: false,
+          message: 'Password confirmation required to invite a Super Admin.'
+        });
+      }
+
+      let isMatch = false;
+      if (mode === 'in-memory-demo') {
+        const inviter = inMemoryStore.users?.find(
+          (u) => String(u._id) === String(req.user.id) || String(u.id) === String(req.user.id)
+        );
+        const bcrypt = (await import('bcryptjs')).default;
+        isMatch = inviter && bcrypt.compareSync(inviterPassword, inviter.password);
+      } else {
+        const inviter = await User.findById(req.user.id);
+        isMatch = inviter && (await inviter.comparePassword(inviterPassword));
+      }
+
+      if (!isMatch) {
+        return res.status(401).json({
+          success: false,
+          message: 'Invalid inviter password confirmation.'
+        });
+      }
+    }
+
+    // Database-backed rate limiting for invite sending (serverless persistent)
+    if (mode === 'mongodb') {
+      const oneHourAgo = new Date(Date.now() - 3600 * 1000);
+      const recentInvites = await AdminInvitation.countDocuments({
+        invitedBy: adminId,
+        createdAt: { $gt: oneHourAgo }
+      });
+      if (recentInvites >= 20) {
+        return res.status(429).json({
+          success: false,
+          error: 'Rate limit exceeded: maximum 20 invitations per hour. Please try again later.'
+        });
+      }
+    }
+
+    // Reject if email is associated with existing employer, candidate, or admin account
+    let existingUser = null;
+    if (mode === 'in-memory-demo') {
+      existingUser = inMemoryStore.users?.find(
+        (u) => (u.email || '').trim().toLowerCase() === normalizedEmail
+      );
+    } else {
+      existingUser = await User.findOne({ email: normalizedEmail });
+    }
+
+    if (existingUser) {
+      if (existingUser.role !== 'admin') {
+        return res.status(400).json({
+          success: false,
+          message: 'This email is already associated with an existing client or candidate account.'
+        });
+      }
+      return res.status(400).json({
+        success: false,
+        message: 'An administrator account with this email already exists.'
+      });
+    }
+
+    // Cryptographic token generation: 32 bytes (256 bits) of entropy
+    const rawToken = crypto.randomBytes(32).toString('hex');
+    const tokenHash = crypto.createHash('sha256').update(rawToken).digest('hex');
+    const expiresHours = 48;
+    const expiresAt = new Date(Date.now() + expiresHours * 60 * 60 * 1000);
+
+    let invitation = null;
+    if (mode === 'in-memory-demo') {
+      invitation = await inMemoryStore.createAdminInvitation({
+        email: normalizedEmail,
+        role: targetRole,
+        tokenHash,
+        expiresAt,
+        status: 'pending',
+        invitedBy: req.user.id,
+        inviterEmail: req.user.email
+      });
+    } else {
+      // Invalidate any previously pending invitations for this email address
+      await AdminInvitation.updateMany(
+        { email: normalizedEmail, status: 'pending' },
+        { $set: { status: 'revoked', revokedAt: new Date() } }
+      );
+
+      invitation = await AdminInvitation.create({
+        email: normalizedEmail,
+        role: targetRole,
+        tokenHash,
+        expiresAt,
+        status: 'pending',
+        invitedBy: req.user.id,
+        inviterEmail: req.user.email
+      });
+    }
+
+    // Construct invitation URL using authoritative configured frontend URL (never Host header)
+    const frontendBase = resolveFrontendBaseUrl();
+    const inviteUrl = `${frontendBase}/admin/accept-invitation?token=${rawToken}`;
+
+    // Guarded local outbox: allowed STRICTLY in non-production with explicit QA flag, never on Vercel
+    const isVercel = Boolean(process.env.VERCEL || process.env.VERCEL_ENV || process.env.VERCEL_URL || process.env.VERCEL_BRANCH_URL);
+    if (!isVercel && process.env.NODE_ENV !== 'production' && process.env.QA_LOCAL_OUTBOX === 'true') {
+      try {
+        const fs = await import('fs');
+        const path = await import('path');
+        const outboxDir = path.resolve(process.cwd(), 'scratch');
+        if (!fs.existsSync(outboxDir)) fs.mkdirSync(outboxDir, { recursive: true });
+        const outboxPath = path.join(outboxDir, 'qa_email_outbox.json');
+        const existingOutbox = fs.existsSync(outboxPath) ? JSON.parse(fs.readFileSync(outboxPath, 'utf8')) : [];
+        existingOutbox.push({
+          to: normalizedEmail,
+          role: targetRole,
+          inviteUrl,
+          rawToken,
+          createdAt: new Date().toISOString()
+        });
+        fs.writeFileSync(outboxPath, JSON.stringify(existingOutbox, null, 2));
+      } catch (err) {
+        console.warn('[QA Outbox Error]', err.message);
+      }
+    }
+
+    // Email Delivery Honesty (Amendment 4):
+    // If provider is unconfigured, return honest failure message; delivery stays blocked.
+    let deliveryStatus = 'blocked';
+    let message = 'email provider not configured; invitation NOT delivered';
+
+    if (isEmailConfigured()) {
+      await sendAdminInvitationEmail({
+        email: normalizedEmail,
+        role: targetRole,
+        inviteUrl,
+        inviterEmail: req.user.email,
+        expiresHours
+      });
+      deliveryStatus = 'delivered';
+      message = `Invitation successfully dispatched to ${normalizedEmail}.`;
+    }
+
+    await recordAudit(req, {
+      action: 'ADMIN_INVITATION_CREATED',
+      targetType: 'AdminInvitation',
+      targetId: String(invitation._id),
+      outcome: 'SUCCESS',
+      metadata: {
+        email: normalizedEmail,
+        role: targetRole,
+        deliveryStatus,
+        expiresAt: expiresAt.toISOString()
+      }
+    });
+
+    res.status(201).json({
+      success: true,
+      message,
+      deliveryStatus,
+      invitation: {
+        id: invitation._id,
+        email: invitation.email,
+        role: invitation.role,
+        status: invitation.status,
+        expiresAt: invitation.expiresAt
+      }
+    });
+  } catch (error) {
+    next(error);
+  }
+}
+
+/**
+ * List all active administrators.
+ */
+export async function listTeamMembers(req, res, next) {
+  try {
+    const mode = getDbMode();
+    let rawAdmins = [];
+
+    if (mode === 'in-memory-demo') {
+      rawAdmins = (inMemoryStore.users || []).filter((u) => u.role === 'admin');
+    } else {
+      rawAdmins = await User.find({ role: 'admin' })
+        .select('-password')
+        .sort({ createdAt: -1 })
+        .lean();
+    }
+
+    const team = rawAdmins.map((admin) => {
+      const normalized = {
+        ...admin,
+        adminRole: normalizeAdminRole(admin.adminRole)
+      };
+      return redactSensitiveFields(normalized, req.user.adminRole);
+    });
+
+    res.json({
+      success: true,
+      team,
+      total: team.length
+    });
+  } catch (error) {
+    next(error);
+  }
+}
+
+/**
+ * List pending and active administrator invitations.
+ */
+export async function listTeamInvitations(req, res, next) {
+  try {
+    const mode = getDbMode();
+    let invitations = [];
+
+    if (mode === 'in-memory-demo') {
+      invitations = await inMemoryStore.findAdminInvitations();
+    } else {
+      invitations = await AdminInvitation.find()
+        .select('-tokenHash')
+        .sort({ createdAt: -1 })
+        .lean();
+    }
+
+    res.json({
+      success: true,
+      invitations,
+      total: invitations.length
+    });
+  } catch (error) {
+    next(error);
+  }
+}
+
+/**
+ * Resend an existing pending invitation (generates a new token and resets 48h expiration).
+ */
+export async function resendTeamInvitation(req, res, next) {
+  try {
+    const { id } = req.params;
+    const mode = getDbMode();
+
+    let invite = null;
+    if (mode === 'in-memory-demo') {
+      invite = await inMemoryStore.findAdminInvitationById(id);
+    } else {
+      invite = await AdminInvitation.findById(id);
+    }
+
+    if (!invite || invite.status !== 'pending') {
+      return res.status(400).json({
+        success: false,
+        message: 'Active pending invitation not found.'
+      });
+    }
+
+    // Invalidate previous token and generate fresh 32-byte cryptographic token
+    const rawToken = crypto.randomBytes(32).toString('hex');
+    const tokenHash = crypto.createHash('sha256').update(rawToken).digest('hex');
+    const expiresHours = 48;
+    const expiresAt = new Date(Date.now() + expiresHours * 60 * 60 * 1000);
+
+    invite.tokenHash = tokenHash;
+    invite.expiresAt = expiresAt;
+
+    if (mode !== 'in-memory-demo') {
+      await invite.save();
+    }
+
+    const frontendBase = resolveFrontendBaseUrl();
+    const inviteUrl = `${frontendBase}/admin/accept-invitation?token=${rawToken}`;
+
+    const isVercelResend = Boolean(process.env.VERCEL || process.env.VERCEL_ENV || process.env.VERCEL_URL || process.env.VERCEL_BRANCH_URL);
+    if (!isVercelResend && process.env.NODE_ENV !== 'production' && process.env.QA_LOCAL_OUTBOX === 'true') {
+      try {
+        const fs = await import('fs');
+        const path = await import('path');
+        const outboxDir = path.resolve(process.cwd(), 'scratch');
+        if (!fs.existsSync(outboxDir)) fs.mkdirSync(outboxDir, { recursive: true });
+        const outboxPath = path.join(outboxDir, 'qa_email_outbox.json');
+        const existingOutbox = fs.existsSync(outboxPath) ? JSON.parse(fs.readFileSync(outboxPath, 'utf8')) : [];
+        existingOutbox.push({
+          to: invite.email,
+          role: invite.role,
+          inviteUrl,
+          rawToken,
+          resend: true,
+          createdAt: new Date().toISOString()
+        });
+        fs.writeFileSync(outboxPath, JSON.stringify(existingOutbox, null, 2));
+      } catch (err) {
+        console.warn('[QA Outbox Error]', err.message);
+      }
+    }
+
+    let deliveryStatus = 'blocked';
+    let message = 'email provider not configured; invitation NOT delivered';
+
+    if (isEmailConfigured()) {
+      await sendAdminInvitationEmail({
+        email: invite.email,
+        role: invite.role,
+        inviteUrl,
+        inviterEmail: req.user.email,
+        expiresHours
+      });
+      deliveryStatus = 'delivered';
+      message = `Invitation resent to ${invite.email}.`;
+    }
+
+    await recordAudit(req, {
+      action: 'ADMIN_INVITATION_RESENT',
+      targetType: 'AdminInvitation',
+      targetId: String(invite._id),
+      outcome: 'SUCCESS',
+      metadata: { email: invite.email, role: invite.role, deliveryStatus }
+    });
+
+    res.json({
+      success: true,
+      message,
+      deliveryStatus,
+      invitation: {
+        id: invite._id,
+        email: invite.email,
+        role: invite.role,
+        status: invite.status,
+        expiresAt: invite.expiresAt
+      }
+    });
+  } catch (error) {
+    next(error);
+  }
+}
+
+/**
+ * Revoke a pending administrator invitation.
+ */
+export async function revokeTeamInvitation(req, res, next) {
+  try {
+    const { id } = req.params;
+    const mode = getDbMode();
+
+    let invite = null;
+    if (mode === 'in-memory-demo') {
+      invite = await inMemoryStore.updateAdminInvitation(id, {
+        status: 'revoked',
+        revokedAt: new Date()
+      });
+    } else {
+      invite = await AdminInvitation.findOneAndUpdate(
+        { _id: id, status: 'pending' },
+        { $set: { status: 'revoked', revokedAt: new Date() } },
+        { new: true }
+      );
+    }
+
+    if (!invite) {
+      return res.status(400).json({
+        success: false,
+        message: 'Pending invitation not found or already revoked/accepted.'
+      });
+    }
+
+    await recordAudit(req, {
+      action: 'ADMIN_INVITATION_REVOKED',
+      targetType: 'AdminInvitation',
+      targetId: String(invite._id),
+      outcome: 'SUCCESS',
+      metadata: { email: invite.email, role: invite.role }
+    });
+
+    res.json({
+      success: true,
+      message: 'Invitation successfully revoked.'
+    });
+  } catch (error) {
+    next(error);
+  }
+}
+
+/**
+ * Change administrator role with strict privilege checks.
+ */
+export async function updateTeamMemberRole(req, res, next) {
+  try {
+    const { id } = req.params;
+    const { role } = req.body;
+    const actorRole = normalizeAdminRole(req.user.adminRole);
+
+    // Protection 1: Self-role-change forbidden (checked first before any DB query)
+    if (String(req.user.id) === String(id) || String(req.user._id) === String(id)) {
+      return res.status(403).json({
+        success: false,
+        message: 'Administrators cannot change their own role.'
+      });
+    }
+
+    const mode = getDbMode();
+    let targetUser = null;
+
+    if (mode === 'in-memory-demo') {
+      targetUser = inMemoryStore.users?.find(
+        (u) => String(u._id) === String(id) || String(u.id) === String(id)
+      );
+    } else {
+      targetUser = await User.findById(id);
+    }
+
+    if (!targetUser || targetUser.role !== 'admin') {
+      return res.status(404).json({ success: false, message: 'Administrator account not found.' });
+    }
+
+    const targetRole = normalizeAdminRole(targetUser.adminRole);
+    const newRole = normalizeAdminRole(role);
+
+    if (!newRole || !Object.values(ADMIN_ROLES).includes(newRole)) {
+      return res.status(400).json({
+        success: false,
+        message: `Invalid administrator role. Allowed roles: ${Object.values(ADMIN_ROLES).join(', ')}`
+      });
+    }
+
+    // Protection 2: Operations Admin cannot modify Super Admin
+    if (actorRole === ADMIN_ROLES.OPERATIONS_ADMIN && targetRole === ADMIN_ROLES.SUPER_ADMIN) {
+      return res.status(403).json({
+        success: false,
+        message: 'Operations Admin cannot modify Super Admin accounts.'
+      });
+    }
+
+    // Protection 3: Promoting to Super Admin requires Super Admin actor
+    if (actorRole !== ADMIN_ROLES.SUPER_ADMIN && newRole === ADMIN_ROLES.SUPER_ADMIN) {
+      return res.status(403).json({
+        success: false,
+        message: 'Only a Super Admin can promote another Super Admin.'
+      });
+    }
+
+    // Protection 4: Last active Super Admin demotion safeguard
+    if (targetRole === ADMIN_ROLES.SUPER_ADMIN && newRole !== ADMIN_ROLES.SUPER_ADMIN) {
+      let remainingSuperAdmins = 0;
+      if (mode === 'in-memory-demo') {
+        remainingSuperAdmins = (inMemoryStore.users || []).filter(
+          (u) =>
+            isSuperAdminUser(u) &&
+            (u.status || 'active') === 'active' &&
+            String(u._id) !== String(id)
+        ).length;
+      } else {
+        remainingSuperAdmins = await User.countDocuments({
+          ...SUPER_ADMIN_MONGO_CRITERIA,
+          status: 'active',
+          _id: { $ne: targetUser._id }
+        });
+      }
+
+      if (remainingSuperAdmins === 0) {
+        return res.status(400).json({
+          success: false,
+          message: 'Cannot demote the last active Super Admin.'
+        });
+      }
+    }
+
+    targetUser.adminRole = newRole;
+    if (mode !== 'in-memory-demo') {
+      await targetUser.save();
+    }
+
+    await recordAudit(req, {
+      action: 'ADMIN_ROLE_CHANGED',
+      targetType: 'User',
+      targetId: String(targetUser._id),
+      outcome: 'SUCCESS',
+      metadata: {
+        targetEmail: targetUser.email,
+        previousRole: targetRole,
+        newRole
+      }
+    });
+
+    const userObj = targetUser.toObject ? targetUser.toObject() : targetUser;
+    res.json({
+      success: true,
+      message: `Administrator role successfully updated to ${newRole}.`,
+      user: redactSensitiveFields(userObj, actorRole)
+    });
+  } catch (error) {
+    next(error);
+  }
+}
+
+/**
+ * Suspend or reactivate administrator account with strict privilege checks.
+ */
+export async function updateTeamMemberStatus(req, res, next) {
+  try {
+    const { id } = req.params;
+    const { status, reason } = req.body;
+    const actorRole = normalizeAdminRole(req.user.adminRole);
+
+    if (!['active', 'suspended'].includes(status)) {
+      return res.status(400).json({ success: false, message: 'Invalid status. Must be active or suspended.' });
+    }
+
+    // Protection 1: Self-suspension forbidden (checked first before any DB query)
+    if (String(req.user.id) === String(id) || String(req.user._id) === String(id)) {
+      return res.status(403).json({
+        success: false,
+        message: 'Administrators cannot suspend their own account.'
+      });
+    }
+
+    const mode = getDbMode();
+    let targetUser = null;
+
+    if (mode === 'in-memory-demo') {
+      targetUser = inMemoryStore.users?.find(
+        (u) => String(u._id) === String(id) || String(u.id) === String(id)
+      );
+    } else {
+      targetUser = await User.findById(id);
+    }
+
+    if (!targetUser || targetUser.role !== 'admin') {
+      return res.status(404).json({ success: false, message: 'Administrator account not found.' });
+    }
+
+    const targetRole = normalizeAdminRole(targetUser.adminRole);
+
+    // Protection 2: Operations Admin cannot modify Super Admin
+    if (actorRole === ADMIN_ROLES.OPERATIONS_ADMIN && targetRole === ADMIN_ROLES.SUPER_ADMIN) {
+      return res.status(403).json({
+        success: false,
+        message: 'Operations Admin cannot modify Super Admin accounts.'
+      });
+    }
+
+    // Protection 3: Last active Super Admin suspension safeguard
+    if (targetRole === ADMIN_ROLES.SUPER_ADMIN && status === 'suspended') {
+      let remainingSuperAdmins = 0;
+      if (mode === 'in-memory-demo') {
+        remainingSuperAdmins = (inMemoryStore.users || []).filter(
+          (u) =>
+            isSuperAdminUser(u) &&
+            (u.status || 'active') === 'active' &&
+            String(u._id) !== String(id)
+        ).length;
+      } else {
+        remainingSuperAdmins = await User.countDocuments({
+          ...SUPER_ADMIN_MONGO_CRITERIA,
+          status: 'active',
+          _id: { $ne: targetUser._id }
+        });
+      }
+
+      if (remainingSuperAdmins === 0) {
+        return res.status(400).json({
+          success: false,
+          message: 'Cannot suspend the last active Super Admin.'
+        });
+      }
+    }
+
+    targetUser.status = status;
+    targetUser.suspendedReason = reason || '';
+    targetUser.suspendedAt = status === 'suspended' ? new Date() : null;
+
+    if (mode !== 'in-memory-demo') {
+      await targetUser.save();
+    }
+
+    await recordAudit(req, {
+      action: status === 'suspended' ? 'ADMIN_SUSPENDED' : 'ADMIN_REACTIVATED',
+      targetType: 'User',
+      targetId: String(targetUser._id),
+      outcome: 'SUCCESS',
+      metadata: {
+        targetEmail: targetUser.email,
+        status,
+        reason: reason || ''
+      }
+    });
+
+    const userObj = targetUser.toObject ? targetUser.toObject() : targetUser;
+    res.json({
+      success: true,
+      message: `Administrator account successfully ${status === 'suspended' ? 'suspended' : 'reactivated'}.`,
+      user: redactSensitiveFields(userObj, actorRole)
+    });
+  } catch (error) {
+    next(error);
+  }
+}
+
+/**
+ * Intervene in an Application: appends to status history and writes audit entry without overwriting history.
+ */
+export async function interveneApplication(req, res, next) {
+  try {
+    const { id } = req.params;
+    const { status: newStatus, reason, internalNotes } = req.body;
+
+    const validStatuses = ['Submitted', 'Under Review', 'Shortlisted', 'Interview', 'Offered', 'Hired', 'Rejected', 'Withdrawn'];
+    if (!newStatus || !validStatuses.includes(newStatus)) {
+      return res.status(400).json({
+        success: false,
+        message: `Invalid application status. Allowed: ${validStatuses.join(', ')}`
+      });
+    }
+
+    const application = await Application.findById(id);
+    if (!application) {
+      return res.status(404).json({ success: false, message: 'Application not found.' });
+    }
+
+    const previousStatus = application.status;
+    const actorRole = normalizeAdminRole(req.user.adminRole);
+
+    // Append to status history; NEVER overwrite history (Amendment 7)
+    application.status = newStatus;
+    application.statusHistory.push({
+      fromStatus: previousStatus,
+      toStatus: newStatus,
+      changedAt: new Date(),
+      changedBy: req.user.id,
+      changedByRole: `admin:${actorRole}`,
+      reason: reason || 'Administrative intervention',
+      internalNotes: internalNotes || ''
+    });
+
+    await application.save();
+
+    await recordAudit(req, {
+      action: 'ADMIN_APPLICATION_INTERVENTION',
+      targetType: 'Application',
+      targetId: String(application._id),
+      outcome: 'SUCCESS',
+      metadata: {
+        previousStatus,
+        newStatus,
+        reason: reason || '',
+        internalNotes: internalNotes || ''
+      }
+    });
+
+    res.json({
+      success: true,
+      message: `Application transitioned from ${previousStatus} to ${newStatus}.`,
+      application
+    });
+  } catch (error) {
+    next(error);
+  }
+}
+

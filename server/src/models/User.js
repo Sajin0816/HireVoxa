@@ -13,7 +13,7 @@ const userSchema = new mongoose.Schema(
     },
     adminRole: {
       type: String,
-      enum: ['owner', 'ops_admin', 'analyst', null],
+      enum: ['super_admin', 'operations_admin', 'recruiter', 'support_admin', 'analyst', 'owner', 'ops_admin', null],
       default: null
     },
     status: {
@@ -40,7 +40,9 @@ const userSchema = new mongoose.Schema(
       }
     },
     joinedDate: { type: String, default: '' },
-    isDemoRecord: { type: Boolean, default: false }
+    isDemoRecord: { type: Boolean, default: false },
+    failedLoginAttempts: { type: Number, default: 0 },
+    lockoutUntil: { type: Date, default: null }
   },
   { timestamps: true }
 );

@@ -7,8 +7,10 @@ import dotenv from 'dotenv';
 import path from 'path';
 import fs from 'fs';
 import { fileURLToPath } from 'url';
-import { connectDB, disconnectDB, getDbMode, getDbName, getDbState, sanitizeError, getMongoUri, isPreviewDeployment, resolveDbName } from './config/db.js';
+import { connectDB, disconnectDB, getDbMode, getDbName, getDbState, sanitizeError, getMongoUri, isPreviewDeployment, isDbIsolationEnforced, resolveDbName } from './config/db.js';
 import { isJwtConfigured } from './config/jwt.js';
+import { isEmailConfigured, isEmailTestMode, getEmailFrom } from './config/email.js';
+import { getEmailHistory, clearEmailHistory } from './services/emailService.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -121,13 +123,14 @@ app.get('/api/health', async (req, res) => {
     ...(dbError ? { error: dbError } : {}),
     diagnostics: {
       variablePresent: hasUri,
-      variableLength: hasUri ? process.env.MONGODB_URI.trim().length : 0,
       jwtConfigured: isJwtConfigured(),
-      jwtLength: isJwtConfigured() ? process.env.JWT_SECRET.trim().length : 0,
-      runtime: process.env.VERCEL_ENV || 'local',
+      runtime: process.env.VERCEL_ENV || (isPreviewDeployment() ? 'preview' : 'local'),
       nodeEnvironment: process.env.NODE_ENV || 'development',
       dbNameConfigured: Boolean(process.env.MONGODB_DB_NAME),
-      dbIsolationEnforced: isPreviewDeployment()
+      dbIsolationEnforced: isDbIsolationEnforced(),
+      emailConfigured: isEmailConfigured(),
+      emailTestMode: isEmailTestMode(),
+      emailFrom: getEmailFrom()
     },
     uptime: Math.round(process.uptime()),
     timestamp: new Date().toISOString()
@@ -165,6 +168,18 @@ app.use('/api/notifications', notificationRoutes);
 app.use('/api/admin', adminRoutes);
 app.use('/api/billing', billingRoutes);
 app.get('/api/pricing', getPricingConfig);
+
+// QA & Audit Email Inspection (accessible in test mode or non-production environments)
+if (process.env.NODE_ENV !== 'production' || isEmailTestMode()) {
+  app.get('/api/email/history', (req, res) => {
+    const history = getEmailHistory();
+    res.json({ success: true, count: history.length, history });
+  });
+  app.post('/api/email/clear', (req, res) => {
+    clearEmailHistory();
+    res.json({ success: true, message: 'Email history cleared.' });
+  });
+}
 
 // 8. Static Frontend Serving (in production or when client/dist exists)
 const clientDistPath = path.resolve(__dirname, '../../client/dist');

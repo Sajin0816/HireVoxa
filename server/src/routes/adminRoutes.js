@@ -1,6 +1,10 @@
 import express from 'express';
 import { protect } from '../middleware/authMiddleware.js';
-import { requireAdmin, requireAdminRole, requireAdminWrite } from '../middleware/adminAuthMiddleware.js';
+import {
+  requireAdmin,
+  requirePermission,
+  PERMISSIONS
+} from '../middleware/adminAuthMiddleware.js';
 import {
   getAdminSummary,
   getAdminUsers,
@@ -14,6 +18,7 @@ import {
   getAdminJobById,
   moderateJob,
   getAdminApplications,
+  interveneApplication,
   getAdminAuditLogs,
   getAdminSupportTickets,
   getAdminSupportTicketById,
@@ -22,51 +27,68 @@ import {
   addSupportTicketNote,
   getAdminSettings,
   updateAdminSettings,
-  exportReportCsv
+  exportReportCsv,
+  inviteTeamMember,
+  listTeamMembers,
+  listTeamInvitations,
+  resendTeamInvitation,
+  revokeTeamInvitation,
+  updateTeamMemberRole,
+  updateTeamMemberStatus
 } from '../controllers/adminController.js';
 
 const router = express.Router();
 
-// Apply auth protection & admin requirement to all admin routes
+// Apply auth protection & live admin database verification to all admin routes
 router.use(protect, requireAdmin);
 
 // Overview Dashboard
-router.get('/summary', getAdminSummary);
+router.get('/summary', requirePermission(PERMISSIONS.VIEW_OPERATIONAL_ANALYTICS), getAdminSummary);
 
-// User Management
+// Team Management & Cryptographic Invitations (CRITICAL MODULE)
+router.get('/team', requirePermission(PERMISSIONS.MANAGE_TEAM), listTeamMembers);
+router.get('/team/invitations', requirePermission(PERMISSIONS.MANAGE_TEAM), listTeamInvitations);
+router.post('/team/invite', requirePermission(PERMISSIONS.INVITE_ADMIN), inviteTeamMember);
+router.post('/team/invitations/:id/resend', requirePermission(PERMISSIONS.INVITE_ADMIN), resendTeamInvitation);
+router.delete('/team/invitations/:id', requirePermission(PERMISSIONS.REVOKE_ADMIN), revokeTeamInvitation);
+router.patch('/team/:id/role', requirePermission(PERMISSIONS.CHANGE_ADMIN_ROLES), updateTeamMemberRole);
+router.patch('/team/:id/status', requirePermission(PERMISSIONS.REVOKE_ADMIN), updateTeamMemberStatus);
+
+// Generic User Management (Platform users: employers & candidates)
 router.get('/users', getAdminUsers);
 router.get('/users/:id', getAdminUserById);
-router.patch('/users/:id/status', requireAdminWrite, updateUserStatus);
-router.patch('/users/:id/role', requireAdminRole('owner'), updateUserRole);
+router.patch('/users/:id/status', requirePermission(PERMISSIONS.MANAGE_EMPLOYERS), updateUserStatus);
+router.patch('/users/:id/role', requirePermission(PERMISSIONS.MANAGE_SETTINGS), updateUserRole);
 
 // Company Management & Verification
-router.get('/companies', getAdminCompanies);
-router.get('/companies/:id', getAdminCompanyById);
-router.patch('/companies/:id/verify', requireAdminWrite, verifyCompany);
+router.get('/companies', requirePermission(PERMISSIONS.MANAGE_EMPLOYERS), getAdminCompanies);
+router.get('/companies/:id', requirePermission(PERMISSIONS.MANAGE_EMPLOYERS), getAdminCompanyById);
+router.patch('/companies/:id/verify', requirePermission(PERMISSIONS.MANAGE_EMPLOYERS), verifyCompany);
 
 // Job Moderation
-router.get('/jobs', getAdminJobs);
-router.get('/jobs/:id', getAdminJobById);
-router.patch('/jobs/:id/moderate', requireAdminWrite, moderateJob);
+router.get('/jobs', requirePermission(PERMISSIONS.MANAGE_JOBS), getAdminJobs);
+router.get('/jobs/:id', requirePermission(PERMISSIONS.MANAGE_JOBS), getAdminJobById);
+router.patch('/jobs/:id/moderate', requirePermission(PERMISSIONS.MANAGE_JOBS), moderateJob);
 
 // Application & Hiring Workflow Oversight
-router.get('/applications', getAdminApplications);
+router.get('/applications', requirePermission(PERMISSIONS.MANAGE_APPLICATIONS), getAdminApplications);
+router.patch('/applications/:id/intervene', requirePermission(PERMISSIONS.MANAGE_APPLICATIONS), interveneApplication);
 
 // Audit Logs (Append-only, strictly read-only through API)
-router.get('/audit-logs', getAdminAuditLogs);
+router.get('/audit-logs', requirePermission(PERMISSIONS.VIEW_AUDIT_LOGS), getAdminAuditLogs);
 
 // Support & Issue Management
-router.get('/support-tickets', getAdminSupportTickets);
-router.get('/support-tickets/:id', getAdminSupportTicketById);
-router.post('/support-tickets', requireAdminWrite, createAdminSupportTicket);
-router.patch('/support-tickets/:id', requireAdminWrite, updateAdminSupportTicket);
-router.post('/support-tickets/:id/notes', requireAdminWrite, addSupportTicketNote);
+router.get('/support-tickets', requirePermission(PERMISSIONS.VIEW_SUPPORT_TICKETS), getAdminSupportTickets);
+router.get('/support-tickets/:id', requirePermission(PERMISSIONS.VIEW_SUPPORT_TICKETS), getAdminSupportTicketById);
+router.post('/support-tickets', requirePermission(PERMISSIONS.HANDLE_SUPPORT_TICKETS), createAdminSupportTicket);
+router.patch('/support-tickets/:id', requirePermission(PERMISSIONS.HANDLE_SUPPORT_TICKETS), updateAdminSupportTicket);
+router.post('/support-tickets/:id/notes', requirePermission(PERMISSIONS.HANDLE_SUPPORT_TICKETS), addSupportTicketNote);
 
-// Platform Settings (Owner only for updates)
-router.get('/settings', getAdminSettings);
-router.patch('/settings', requireAdminRole('owner'), updateAdminSettings);
+// Platform Settings
+router.get('/settings', requirePermission(PERMISSIONS.VIEW_SETTINGS), getAdminSettings);
+router.patch('/settings', requirePermission(PERMISSIONS.MANAGE_SETTINGS), updateAdminSettings);
 
 // Reports & Data Exports
-router.get('/reports/export/:type', exportReportCsv);
+router.get('/reports/export/:type', requirePermission(PERMISSIONS.EXPORT_REPORTS), exportReportCsv);
 
 export default router;

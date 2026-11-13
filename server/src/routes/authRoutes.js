@@ -1,5 +1,5 @@
 import express from 'express';
-import { register, login, getMe, demoLogin, logout } from '../controllers/authController.js';
+import { register, login, getMe, demoLogin, logout, acceptInvitation } from '../controllers/authController.js';
 import { protect } from '../middleware/authMiddleware.js';
 
 const router = express.Router();
@@ -8,6 +8,7 @@ router.post('/register', register);
 router.post('/login', login);
 router.post('/demo-login', demoLogin);
 router.post('/logout', logout);
+router.post('/accept-invitation', acceptInvitation);
 router.get('/me', protect, getMe);
 
 export default router;
