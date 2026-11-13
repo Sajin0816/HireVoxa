@@ -34,7 +34,12 @@ import {
   resendTeamInvitation,
   revokeTeamInvitation,
   updateTeamMemberRole,
-  updateTeamMemberStatus
+  updateTeamMemberStatus,
+  getAdminCandidates,
+  getAdminCandidateById,
+  getAdminInterviews,
+  getAdminInterviewById,
+  getEmailMonitoring
 } from '../controllers/adminController.js';
 
 const router = express.Router();
@@ -60,19 +65,30 @@ router.get('/users/:id', getAdminUserById);
 router.patch('/users/:id/status', requirePermission(PERMISSIONS.MANAGE_EMPLOYERS), updateUserStatus);
 router.patch('/users/:id/role', requirePermission(PERMISSIONS.MANAGE_SETTINGS), updateUserRole);
 
+// Candidate Management (Stage 4 Scope C: Pagination capped at 100, filtering, role redaction)
+router.get('/candidates', requirePermission(PERMISSIONS.VIEW_CANDIDATES, PERMISSIONS.MANAGE_CANDIDATES), getAdminCandidates);
+router.get('/candidates/:id', requirePermission(PERMISSIONS.VIEW_CANDIDATES, PERMISSIONS.MANAGE_CANDIDATES), getAdminCandidateById);
+
 // Company Management & Verification
-router.get('/companies', requirePermission(PERMISSIONS.MANAGE_EMPLOYERS), getAdminCompanies);
-router.get('/companies/:id', requirePermission(PERMISSIONS.MANAGE_EMPLOYERS), getAdminCompanyById);
+router.get('/companies', requirePermission(PERMISSIONS.VIEW_EMPLOYERS, PERMISSIONS.MANAGE_EMPLOYERS), getAdminCompanies);
+router.get('/companies/:id', requirePermission(PERMISSIONS.VIEW_EMPLOYERS, PERMISSIONS.MANAGE_EMPLOYERS), getAdminCompanyById);
 router.patch('/companies/:id/verify', requirePermission(PERMISSIONS.MANAGE_EMPLOYERS), verifyCompany);
 
 // Job Moderation
-router.get('/jobs', requirePermission(PERMISSIONS.MANAGE_JOBS), getAdminJobs);
-router.get('/jobs/:id', requirePermission(PERMISSIONS.MANAGE_JOBS), getAdminJobById);
+router.get('/jobs', requirePermission(PERMISSIONS.VIEW_JOBS, PERMISSIONS.MANAGE_JOBS), getAdminJobs);
+router.get('/jobs/:id', requirePermission(PERMISSIONS.VIEW_JOBS, PERMISSIONS.MANAGE_JOBS), getAdminJobById);
 router.patch('/jobs/:id/moderate', requirePermission(PERMISSIONS.MANAGE_JOBS), moderateJob);
 
 // Application & Hiring Workflow Oversight
-router.get('/applications', requirePermission(PERMISSIONS.MANAGE_APPLICATIONS), getAdminApplications);
+router.get('/applications', requirePermission(PERMISSIONS.VIEW_APPLICATIONS, PERMISSIONS.MANAGE_APPLICATIONS), getAdminApplications);
 router.patch('/applications/:id/intervene', requirePermission(PERMISSIONS.MANAGE_APPLICATIONS), interveneApplication);
+
+// Interview Oversight (Stage 4 Scope D: Read-only oversight, pagination, filters)
+router.get('/interviews', requirePermission(PERMISSIONS.VIEW_INTERVIEWS, PERMISSIONS.MONITOR_INTERVIEWS), getAdminInterviews);
+router.get('/interviews/:id', requirePermission(PERMISSIONS.VIEW_INTERVIEWS, PERMISSIONS.MONITOR_INTERVIEWS), getAdminInterviewById);
+
+// Email & Notification Monitoring (Stage 4 Scope E: Honest delivery tracking)
+router.get('/email-monitoring', requirePermission(PERMISSIONS.VIEW_EMAIL_MONITORING, PERMISSIONS.VIEW_OPERATIONAL_ANALYTICS), getEmailMonitoring);
 
 // Audit Logs (Append-only, strictly read-only through API)
 router.get('/audit-logs', requirePermission(PERMISSIONS.VIEW_AUDIT_LOGS), getAdminAuditLogs);

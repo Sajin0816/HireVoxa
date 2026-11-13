@@ -39,6 +39,11 @@ import AdminAuditLogsPage from './pages/admin/AdminAuditLogsPage';
 import AdminReportsPage from './pages/admin/AdminReportsPage';
 import AdminSettingsPage from './pages/admin/AdminSettingsPage';
 import AdminBillingPage from './pages/admin/AdminBillingPage';
+import AdminTeamPage from './pages/admin/AdminTeamPage';
+import AdminCandidatesPage from './pages/admin/AdminCandidatesPage';
+import AdminInterviewsPage from './pages/admin/AdminInterviewsPage';
+import AdminEmailMonitoringPage from './pages/admin/AdminEmailMonitoringPage';
+import AcceptInvitationPage from './pages/AcceptInvitationPage';
 import PricingPage from './pages/PricingPage';
 
 export default function App() {
@@ -80,6 +85,9 @@ export default function App() {
           <Route path="/login" element={<LoginPage />} />
           <Route path="/register" element={<RegisterPage />} />
           <Route path="/forgot-password" element={<ForgotPasswordPage />} />
+          <Route path="/accept-invitation" element={<AcceptInvitationPage />} />
+          <Route path="/accept-invitation/:token" element={<AcceptInvitationPage />} />
+          <Route path="/admin/accept-invitation" element={<AcceptInvitationPage />} />
 
           {/* Authenticated Workspace Application Shell */}
           <Route
@@ -131,7 +139,11 @@ export default function App() {
             }
           >
             <Route index element={<AdminOverviewPage />} />
+            <Route path="team" element={<AdminTeamPage />} />
             <Route path="users" element={<AdminUsersPage />} />
+            <Route path="candidates" element={<AdminCandidatesPage />} />
+            <Route path="interviews" element={<AdminInterviewsPage />} />
+            <Route path="email-monitoring" element={<AdminEmailMonitoringPage />} />
             <Route path="companies" element={<AdminCompaniesPage />} />
             <Route path="jobs" element={<AdminJobsPage />} />
             <Route path="applications" element={<AdminApplicationsPage />} />

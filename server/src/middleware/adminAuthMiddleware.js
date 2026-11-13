@@ -81,8 +81,9 @@ export const requireAdmin = async (req, res, next) => {
 
 /**
  * Enforces fine-grained, table-driven permission requirements on administrative routes.
+ * Supports single or multiple required permissions (grants access if user holds ANY of the listed permissions).
  */
-export const requirePermission = (permission) => {
+export const requirePermission = (...requiredPermissions) => {
   return (req, res, next) => {
     if (!req.user || req.user.role !== 'admin') {
       const error = 'Access denied: platform administration privileges required.';
@@ -95,10 +96,11 @@ export const requirePermission = (permission) => {
     }
 
     const currentAdminRole = req.user.adminRole;
-    if (!hasPermission(currentAdminRole, permission)) {
-      let error = `Access denied: action requires '${permission}' administrative permission.`;
+    const hasAny = requiredPermissions.some((p) => hasPermission(currentAdminRole, p));
+    if (!hasAny) {
+      let error = `Access denied: action requires ${requiredPermissions.map((p) => `'${p}'`).join(' or ')} administrative permission.`;
       if (currentAdminRole === ADMIN_ROLES.ANALYST) {
-        error = `Access denied: Read-only Analysts cannot perform write/mutation operations. Requires '${permission}' permission.`;
+        error = `Access denied: Read-only Analysts cannot perform write/mutation operations. Requires ${requiredPermissions.map((p) => `'${p}'`).join(' or ')} permission.`;
       }
       return res.status(403).json({ success: false, error, message: error });
     }

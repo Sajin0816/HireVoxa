@@ -1,8 +1,10 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
+import { Link } from 'react-router-dom';
 import FieldError from '../../components/common/FieldError';
 import { getInputErrorClass, focusFirstError } from '../../utils/validation';
 import { api } from '../../services/api';
 import { useAuth } from '../../context/AuthContext';
+import { hasPermission, PERMISSIONS } from '../../utils/permissions';
 import {
   Users,
   Search,
@@ -33,16 +35,22 @@ export default function AdminUsersPage() {
   const [actionType, setActionType] = useState(''); // 'suspend', 'reactivate', 'role'
   const [actionReason, setActionReason] = useState('');
   const [targetRole, setTargetRole] = useState('');
-  const [targetAdminRole, setTargetAdminRole] = useState('');
   const [actionLoading, setActionLoading] = useState(false);
   const [actionMessage, setActionMessage] = useState({ text: '', type: '' });
   const [fieldErrors, setFieldErrors] = useState({});
   const actionReasonRef = useRef(null);
+  const activeControllerRef = useRef(null);
 
-  const isAnalyst = currentUser?.adminRole === 'analyst';
-  const isOwner = currentUser?.adminRole === 'owner';
+  const canManageStatus = hasPermission(currentUser?.adminRole, PERMISSIONS.MANAGE_EMPLOYERS);
+  const canManageRoles = hasPermission(currentUser?.adminRole, PERMISSIONS.MANAGE_SETTINGS);
 
-  const fetchUsers = async () => {
+  const fetchUsers = useCallback(async (targetPage = page) => {
+    if (activeControllerRef.current) {
+      activeControllerRef.current.abort();
+    }
+    const controller = new AbortController();
+    activeControllerRef.current = controller;
+
     setLoading(true);
     setError('');
     try {
@@ -50,38 +58,46 @@ export default function AdminUsersPage() {
         search,
         role: roleFilter || undefined,
         status: statusFilter || undefined,
-        page,
+        page: targetPage,
         limit: 15
-      });
+      }, { signal: controller.signal });
       if (res.success) {
-        setUsers(res.users || []);
+        // Exclude admin users from generic customer accounts table
+        const customerUsers = (res.users || []).filter(u => u.role !== 'admin');
+        setUsers(customerUsers);
         setTotalPages(res.totalPages || 1);
       } else {
         setError('Failed to load user directory.');
       }
     } catch (err) {
-      setError(err.message || 'Error fetching users.');
+      if (err.name !== 'AbortError') {
+        setError(err.message || 'Error fetching users.');
+      }
     } finally {
       setLoading(false);
     }
-  };
+  }, [search, roleFilter, statusFilter, page]);
 
   useEffect(() => {
-    fetchUsers();
-  }, [roleFilter, statusFilter, page]);
+    fetchUsers(page);
+    return () => {
+      if (activeControllerRef.current) {
+        activeControllerRef.current.abort();
+      }
+    };
+  }, [fetchUsers, page]);
 
   const handleSearchSubmit = (e) => {
     e.preventDefault();
     setPage(1);
-    fetchUsers();
+    fetchUsers(1);
   };
 
   const handleOpenAction = (user, type) => {
     setSelectedUser(user);
     setActionType(type);
     setActionReason('');
-    setTargetRole(user.role || 'candidate');
-    setTargetAdminRole(user.adminRole || 'ops_admin');
+    setTargetRole(user.role === 'company' ? 'company' : 'candidate');
     setActionMessage({ text: '', type: '' });
   };
 
@@ -114,8 +130,7 @@ export default function AdminUsersPage() {
         }
       } else if (actionType === 'role') {
         const res = await api.updateAdminUserRole(selectedUser._id, {
-          role: targetRole,
-          adminRole: targetRole === 'admin' ? targetAdminRole : null
+          role: targetRole
         });
         if (res.success) {
           setActionMessage({ text: 'User role updated successfully.', type: 'success' });
@@ -142,14 +157,28 @@ export default function AdminUsersPage() {
             <span>User Management & Governance</span>
           </h1>
           <p className="text-xs text-zinc-400 mt-1">
-            Browse accounts, review administrative tiers, and manage account access with safeguards.
+            Browse accounts, review customer activity, and manage account access with safeguards.
           </p>
         </div>
-        {isAnalyst && (
+        {!canManageStatus && (
           <span className="px-3 py-1.5 rounded-lg bg-purple-500/10 border border-purple-500/30 text-purple-300 text-xs font-medium">
-            Read-Only Analyst: Mutations Disabled
+            Read-Only: Status Mutations Disabled
           </span>
         )}
+      </div>
+
+      {/* Privileged Admins Segregation Notice */}
+      <div className="p-4 rounded-xl bg-blue-500/10 border border-blue-500/20 text-blue-300 text-xs flex items-center justify-between gap-3">
+        <div className="flex items-center gap-2.5">
+          <Shield className="w-4 h-4 text-blue-400 shrink-0" />
+          <span>
+            <strong>Privileged Administrator Accounts:</strong> Staff and administrative personnel are managed exclusively in{' '}
+            <Link to="/admin/team" className="underline font-semibold hover:text-white transition-colors">
+              Team Management
+            </Link>{' '}
+            with cryptographic invitation tokens and dedicated RBAC controls.
+          </span>
+        </div>
       </div>
 
       {/* Filter and Search Bar */}
@@ -171,10 +200,9 @@ export default function AdminUsersPage() {
             onChange={(e) => { setRoleFilter(e.target.value); setPage(1); }}
             className="bg-[#1B1B1B] border border-[#303030] rounded-lg px-3 py-2 text-xs text-zinc-300 focus:outline-none focus:border-emerald-500"
           >
-            <option value="">All Roles</option>
+            <option value="">All Customer Roles</option>
             <option value="candidate">Candidate</option>
             <option value="company">Company</option>
-            <option value="admin">Administrator</option>
           </select>
 
           <select
@@ -197,6 +225,23 @@ export default function AdminUsersPage() {
         </div>
       </div>
 
+      {/* Error state with retry */}
+      {error && (
+        <div className="p-4 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-300 text-xs flex items-center justify-between">
+          <div className="flex items-center gap-2.5">
+            <AlertTriangle className="w-4 h-4 shrink-0 text-rose-400" />
+            <span>{error}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => fetchUsers(page)}
+            className="px-3 py-1 bg-rose-500/20 hover:bg-rose-500/30 text-rose-200 rounded font-medium transition-colors cursor-pointer"
+          >
+            Retry
+          </button>
+        </div>
+      )}
+
       {/* Users Table */}
       <div className="bg-[#141414] border border-[#262626] rounded-xl overflow-hidden shadow-sm">
         {loading ? (
@@ -204,8 +249,6 @@ export default function AdminUsersPage() {
             <RefreshCw className="w-6 h-6 animate-spin mx-auto text-emerald-400 mb-2" />
             <span>Loading user directory...</span>
           </div>
-        ) : error ? (
-          <div className="p-8 text-center text-rose-400 text-xs">{error}</div>
         ) : users.length === 0 ? (
           <div className="p-12 text-center text-zinc-500 text-xs">
             No matching user records found.
@@ -217,7 +260,6 @@ export default function AdminUsersPage() {
                 <tr className="border-b border-[#262626] bg-[#181818] text-zinc-400 font-medium">
                   <th className="py-3 px-4">User</th>
                   <th className="py-3 px-4">Role</th>
-                  <th className="py-3 px-4">Admin Tier</th>
                   <th className="py-3 px-4">Status</th>
                   <th className="py-3 px-4">Joined</th>
                   <th className="py-3 px-4 text-right">Actions</th>
@@ -243,21 +285,6 @@ export default function AdminUsersPage() {
                         </span>
                       </td>
                       <td className="py-3.5 px-4">
-                        {u.adminRole ? (
-                          <span className={`px-2 py-0.5 rounded text-[11px] font-medium border ${
-                            u.adminRole === 'owner'
-                              ? 'bg-amber-500/10 text-amber-400 border-amber-500/30'
-                              : u.adminRole === 'ops_admin'
-                              ? 'bg-cyan-500/10 text-cyan-400 border-cyan-500/30'
-                              : 'bg-purple-500/10 text-purple-400 border-purple-500/30'
-                          }`}>
-                            {u.adminRole}
-                          </span>
-                        ) : (
-                          <span className="text-zinc-600 text-[11px]">N/A</span>
-                        )}
-                      </td>
-                      <td className="py-3.5 px-4">
                         <span className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] font-medium border ${
                           isSuspended
                             ? 'bg-rose-500/10 text-rose-400 border-rose-500/30'
@@ -273,11 +300,11 @@ export default function AdminUsersPage() {
                       <td className="py-3.5 px-4 text-right space-x-2">
                         {/* Suspend / Reactivate Button */}
                         <button
-                          disabled={isAnalyst || isCurrent}
+                          disabled={!canManageStatus || isCurrent}
                           onClick={() => handleOpenAction(u, isSuspended ? 'reactivate' : 'suspend')}
-                          title={isCurrent ? 'Cannot modify self' : isAnalyst ? 'Analyst read-only' : ''}
+                          title={isCurrent ? 'Cannot modify self' : !canManageStatus ? 'Permission denied' : ''}
                           className={`px-2.5 py-1 rounded text-[11px] font-medium transition-colors border ${
-                            isCurrent || isAnalyst
+                            isCurrent || !canManageStatus
                               ? 'opacity-40 cursor-not-allowed bg-zinc-800 text-zinc-500 border-zinc-700'
                               : isSuspended
                               ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/30 hover:bg-emerald-500/20'
@@ -287,8 +314,8 @@ export default function AdminUsersPage() {
                           {isSuspended ? 'Reactivate' : 'Suspend'}
                         </button>
 
-                        {/* Change Role Button (Owner only) */}
-                        {isOwner && (
+                        {/* Change Role Button */}
+                        {canManageRoles && (
                           <button
                             onClick={() => handleOpenAction(u, 'role')}
                             className="px-2.5 py-1 rounded text-[11px] font-medium bg-[#1F1F1F] hover:bg-[#2A2A2A] text-zinc-300 border border-[#333333] transition-colors"
@@ -408,24 +435,11 @@ export default function AdminUsersPage() {
                     >
                       <option value="candidate">Candidate</option>
                       <option value="company">Company</option>
-                      <option value="admin">Administrator</option>
                     </select>
+                    <p className="text-[11px] text-zinc-500 mt-1">
+                      To grant administrator access, send an invitation via Team Management.
+                    </p>
                   </div>
-
-                  {targetRole === 'admin' && (
-                    <div>
-                      <label className="block text-xs font-medium text-zinc-300 mb-1">Admin Security Tier</label>
-                      <select
-                        value={targetAdminRole}
-                        onChange={(e) => setTargetAdminRole(e.target.value)}
-                        className="w-full bg-[#1F1F1F] border border-[#333333] rounded-lg p-2.5 text-xs text-zinc-200 focus:outline-none focus:border-emerald-500"
-                      >
-                        <option value="ops_admin">Operations Admin</option>
-                        <option value="analyst">Read-Only Analyst</option>
-                        <option value="owner">Platform Owner</option>
-                      </select>
-                    </div>
-                  )}
                 </div>
               )}
 

@@ -3,6 +3,7 @@ import { getDbMode, isDemoModeAllowed } from '../config/db.js';
 import { User } from '../models/User.js';
 import { Company } from '../models/Company.js';
 import { Job } from '../models/Job.js';
+import { Candidate } from '../models/Candidate.js';
 import { Application } from '../models/Application.js';
 import { Interview } from '../models/Interview.js';
 import { AuditLog } from '../models/AuditLog.js';
@@ -1294,8 +1295,9 @@ export async function inviteTeamMember(req, res, next) {
     }
 
     // Construct invitation URL using authoritative configured frontend URL (never Host header)
+    // Uses URL fragment (#token=...) so the sensitive secret never reaches server/CDN access logs
     const frontendBase = resolveFrontendBaseUrl();
-    const inviteUrl = `${frontendBase}/admin/accept-invitation?token=${rawToken}`;
+    const inviteUrl = `${frontendBase}/accept-invitation#token=${rawToken}`;
 
     // Guarded local outbox: allowed STRICTLY in non-production with explicit QA flag, never on Vercel
     const isVercel = Boolean(process.env.VERCEL || process.env.VERCEL_ENV || process.env.VERCEL_URL || process.env.VERCEL_BRANCH_URL);
@@ -1465,7 +1467,7 @@ export async function resendTeamInvitation(req, res, next) {
     }
 
     const frontendBase = resolveFrontendBaseUrl();
-    const inviteUrl = `${frontendBase}/admin/accept-invitation?token=${rawToken}`;
+    const inviteUrl = `${frontendBase}/accept-invitation#token=${rawToken}`;
 
     const isVercelResend = Boolean(process.env.VERCEL || process.env.VERCEL_ENV || process.env.VERCEL_URL || process.env.VERCEL_BRANCH_URL);
     if (!isVercelResend && process.env.NODE_ENV !== 'production' && process.env.QA_LOCAL_OUTBOX === 'true') {
@@ -1846,6 +1848,254 @@ export async function interveneApplication(req, res, next) {
       success: true,
       message: `Application transitioned from ${previousStatus} to ${newStatus}.`,
       application
+    });
+  } catch (error) {
+    next(error);
+  }
+}
+
+/**
+ * Candidate Management: Server-side pagination capped at 100, filtering, and role-based redaction.
+ */
+export async function getAdminCandidates(req, res, next) {
+  try {
+    const { search, country, verificationStatus, seniority, skills } = req.query;
+    const page = Math.max(1, Number.parseInt(req.query.page || '1', 10) || 1);
+    const limit = Math.min(100, Math.max(1, Number.parseInt(req.query.limit || '20', 10) || 20));
+    const mode = getDbMode();
+
+    if (mode === 'in-memory-demo') {
+      let filtered = [...(inMemoryStore.candidates || [])];
+      if (search) {
+        const q = search.toLowerCase();
+        filtered = filtered.filter(
+          (c) =>
+            (c.name || '').toLowerCase().includes(q) ||
+            (c.title || '').toLowerCase().includes(q) ||
+            (c.headline || '').toLowerCase().includes(q)
+        );
+      }
+      if (country) {
+        filtered = filtered.filter((c) => (c.country || '').toLowerCase() === country.toLowerCase());
+      }
+      if (verificationStatus) {
+        filtered = filtered.filter((c) => c.verificationStatus === verificationStatus);
+      }
+      if (seniority) {
+        filtered = filtered.filter((c) => (c.seniority || '').toLowerCase() === seniority.toLowerCase());
+      }
+      if (skills) {
+        const skillList = String(skills).split(',').map((s) => s.trim().toLowerCase());
+        filtered = filtered.filter((c) =>
+          (c.skills || []).some((s) => skillList.includes(s.toLowerCase()))
+        );
+      }
+      const total = filtered.length;
+      const paginated = filtered.slice((page - 1) * limit, page * limit);
+      const candidates = paginated.map((c) => redactSensitiveFields(c, req.user.adminRole));
+      return res.json({
+        success: true,
+        mode,
+        candidates,
+        pagination: { page, limit, total, totalPages: Math.ceil(total / limit) }
+      });
+    }
+
+    const query = {};
+    if (search) {
+      const rx = safeRegex(search);
+      query.$or = [{ name: rx }, { title: rx }, { headline: rx }];
+    }
+    if (country) query.country = country;
+    if (verificationStatus) query.verificationStatus = verificationStatus;
+    if (seniority) query.seniority = seniority;
+    if (skills) {
+      const skillList = String(skills).split(',').map((s) => s.trim());
+      query.skills = { $in: skillList };
+    }
+
+    const total = await Candidate.countDocuments(query);
+    const rawCandidates = await Candidate.find(query)
+      .select('-resumeData -resumeContent -resumeBuffer')
+      .sort({ createdAt: -1 })
+      .skip((page - 1) * limit)
+      .limit(limit);
+
+    const candidates = rawCandidates.map((c) => redactSensitiveFields(c, req.user.adminRole));
+    res.json({
+      success: true,
+      mode,
+      candidates,
+      pagination: { page, limit, total, totalPages: Math.ceil(total / limit) }
+    });
+  } catch (error) {
+    next(error);
+  }
+}
+
+export async function getAdminCandidateById(req, res, next) {
+  try {
+    const { id } = req.params;
+    const mode = getDbMode();
+    let candidate = null;
+
+    if (mode === 'in-memory-demo') {
+      candidate = inMemoryStore.candidates?.find(
+        (c) => String(c._id) === String(id) || String(c.id) === String(id)
+      );
+    } else {
+      candidate = await Candidate.findById(id).select('-resumeData -resumeContent -resumeBuffer');
+    }
+
+    if (!candidate) {
+      return res.status(404).json({ success: false, message: 'Candidate not found.' });
+    }
+
+    res.json({
+      success: true,
+      mode,
+      candidate: redactSensitiveFields(candidate, req.user.adminRole)
+    });
+  } catch (error) {
+    next(error);
+  }
+}
+
+/**
+ * Interview Oversight: Read-only interview monitoring with pagination and status filters.
+ */
+export async function getAdminInterviews(req, res, next) {
+  try {
+    const { status, interviewType, search } = req.query;
+    const page = Math.max(1, Number.parseInt(req.query.page || '1', 10) || 1);
+    const limit = Math.min(100, Math.max(1, Number.parseInt(req.query.limit || '20', 10) || 20));
+    const mode = getDbMode();
+
+    if (mode === 'in-memory-demo') {
+      let filtered = [...(inMemoryStore.interviews || [])];
+      if (status) {
+        filtered = filtered.filter((i) => (i.status || '').toLowerCase() === status.toLowerCase());
+      }
+      if (interviewType) {
+        filtered = filtered.filter((i) => (i.interviewType || '').toLowerCase() === interviewType.toLowerCase());
+      }
+      if (search) {
+        const q = search.toLowerCase();
+        filtered = filtered.filter(
+          (i) =>
+            (i.candidateName || '').toLowerCase().includes(q) ||
+            (i.jobTitle || '').toLowerCase().includes(q)
+        );
+      }
+      const total = filtered.length;
+      const paginated = filtered.slice((page - 1) * limit, page * limit);
+      const interviews = paginated.map((i) => redactSensitiveFields(i, req.user.adminRole));
+      return res.json({
+        success: true,
+        mode,
+        interviews,
+        pagination: { page, limit, total, totalPages: Math.ceil(total / limit) }
+      });
+    }
+
+    const query = {};
+    if (status) query.status = status;
+    if (interviewType) query.interviewType = interviewType;
+    if (search) {
+      const rx = safeRegex(search);
+      query.$or = [{ candidateName: rx }, { jobTitle: rx }];
+    }
+
+    const total = await Interview.countDocuments(query);
+    const rawInterviews = await Interview.find(query)
+      .sort({ proposedDate: -1 })
+      .skip((page - 1) * limit)
+      .limit(limit);
+
+    const interviews = rawInterviews.map((i) => redactSensitiveFields(i, req.user.adminRole));
+    res.json({
+      success: true,
+      mode,
+      interviews,
+      pagination: { page, limit, total, totalPages: Math.ceil(total / limit) }
+    });
+  } catch (error) {
+    next(error);
+  }
+}
+
+export async function getAdminInterviewById(req, res, next) {
+  try {
+    const { id } = req.params;
+    const mode = getDbMode();
+    let interview = null;
+
+    if (mode === 'in-memory-demo') {
+      interview = inMemoryStore.interviews?.find(
+        (i) => String(i._id) === String(id) || String(i.id) === String(id)
+      );
+    } else {
+      interview = await Interview.findById(id);
+    }
+
+    if (!interview) {
+      return res.status(404).json({ success: false, message: 'Interview not found.' });
+    }
+
+    res.json({
+      success: true,
+      mode,
+      interview: redactSensitiveFields(interview, req.user.adminRole)
+    });
+  } catch (error) {
+    next(error);
+  }
+}
+
+/**
+ * Email & Notification Monitoring: Honest delivery status reporting without exposing keys or secrets.
+ */
+export async function getEmailMonitoring(req, res, next) {
+  try {
+    const mode = getDbMode();
+    const configured = isEmailConfigured();
+
+    let logs = [];
+    if (mode === 'in-memory-demo') {
+      logs = (inMemoryStore.auditLogs || []).filter(
+        (l) => l.action?.startsWith('EMAIL_') || l.action?.includes('INVIT')
+      );
+    } else {
+      logs = await AuditLog.find({
+        action: { $in: ['EMAIL_DISPATCH', 'ADMIN_INVITATION_SENT', 'ADMIN_BOOTSTRAP'] }
+      })
+        .sort({ createdAt: -1 })
+        .limit(50);
+    }
+
+    const summary = {
+      providerConfigured: configured,
+      provider: configured ? 'Resend' : 'None (Mock / Blocked)',
+      deliveryStates: {
+        generated: logs.length,
+        accepted: configured ? logs.filter((l) => l.outcome === 'SUCCESS' || l.outcome === 'success').length : 0,
+        delivered: 0,
+        blocked: configured ? 0 : logs.length,
+        failed: logs.filter((l) => l.outcome === 'FAILURE' || l.outcome === 'failure').length
+      },
+      recentEvents: logs.slice(0, 20).map((l) => ({
+        id: String(l._id || l.id),
+        action: l.action,
+        recipient: l.metadata?.recipient || l.details?.email || l.metadata?.targetEmail || '[Internal]',
+        status: configured ? 'accepted' : 'blocked',
+        timestamp: l.createdAt
+      }))
+    };
+
+    res.json({
+      success: true,
+      mode,
+      monitoring: summary
     });
   } catch (error) {
     next(error);

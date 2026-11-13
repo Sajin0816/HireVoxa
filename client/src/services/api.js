@@ -28,7 +28,7 @@ function getToken() {
   return localStorage.getItem('hirevoxa_token');
 }
 
-async function request(endpoint, options = {}) {
+export async function request(endpoint, options = {}) {
   if (apiConfigError) {
     const configError = new Error(apiConfigError);
     configError.isConfigurationError = true;
@@ -280,13 +280,13 @@ export const api = {
   // Phase 4.5: Secure Operations Admin Endpoints
   getAdminSummary: () => request('/admin/summary'),
 
-  getAdminUsers: (params = {}) => {
+  getAdminUsers: (params = {}, options = {}) => {
     const query = new URLSearchParams();
     Object.entries(params).forEach(([k, v]) => {
       if (v !== undefined && v !== null && v !== '') query.append(k, v);
     });
     const qs = query.toString() ? `?${query.toString()}` : '';
-    return request(`/admin/users${qs}`);
+    return request(`/admin/users${qs}`, options);
   },
   getAdminUserById: (id) => request(`/admin/users/${id}`),
   updateAdminUserStatus: (id, { status, reason }) =>
@@ -450,3 +450,5 @@ export const api = {
     return res.blob();
   }
 };
+
+export { request as apiRequest };

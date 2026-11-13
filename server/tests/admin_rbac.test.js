@@ -20,6 +20,12 @@ import {
 import { runBootstrap } from '../src/scripts/bootstrapAdmin.js';
 import { updateTeamMemberRole, updateTeamMemberStatus } from '../src/controllers/adminController.js';
 import { isDemoModeAllowed } from '../src/config/db.js';
+import {
+  ADMIN_ROLES as CLIENT_ROLES,
+  PERMISSIONS as CLIENT_PERMISSIONS,
+  ROLE_PERMISSIONS as CLIENT_ROLE_PERMISSIONS,
+  normalizeAdminRole as clientNormalizeAdminRole
+} from '../../client/src/utils/permissions.js';
 
 describe('Stage 2 & 3: Admin RBAC, Team Management & Access Security Suite', () => {
   let superAdminToken = '';
@@ -82,27 +88,35 @@ describe('Stage 2 & 3: Admin RBAC, Team Management & Access Security Suite', () 
     }
 
     // 1.2 Operations Admin: operational workflows allowed, security/team management blocked
+    // User Item 7: Operations Admin keeps VIEW_AUDIT_LOGS and VIEW_SETTINGS
     const opsAllowed = [
+      PERMISSIONS.VIEW_EMPLOYERS,
       PERMISSIONS.MANAGE_EMPLOYERS,
+      PERMISSIONS.VIEW_CANDIDATES,
       PERMISSIONS.MANAGE_CANDIDATES,
+      PERMISSIONS.VIEW_JOBS,
       PERMISSIONS.MANAGE_JOBS,
+      PERMISSIONS.VIEW_APPLICATIONS,
       PERMISSIONS.MANAGE_APPLICATIONS,
+      PERMISSIONS.VIEW_INTERVIEWS,
       PERMISSIONS.MONITOR_INTERVIEWS,
       PERMISSIONS.VIEW_OPERATIONAL_ANALYTICS,
-      PERMISSIONS.HANDLE_SUPPORT_TICKETS,
+      PERMISSIONS.VIEW_EMAIL_MONITORING,
+      PERMISSIONS.VIEW_AUDIT_LOGS,
+      PERMISSIONS.VIEW_SETTINGS,
       PERMISSIONS.VIEW_SUPPORT_TICKETS,
-      PERMISSIONS.EXPORT_REPORTS
+      PERMISSIONS.HANDLE_SUPPORT_TICKETS,
+      PERMISSIONS.EXPORT_REPORTS,
+      PERMISSIONS.VIEW_FINANCIALS
     ];
     for (const perm of opsAllowed) {
-      assert.equal(hasPermission(ADMIN_ROLES.OPERATIONS_ADMIN, perm), true);
+      assert.equal(hasPermission(ADMIN_ROLES.OPERATIONS_ADMIN, perm), true, `Operations Admin should possess ${perm}`);
     }
     const opsBlocked = [
       PERMISSIONS.MANAGE_TEAM,
       PERMISSIONS.INVITE_ADMIN,
       PERMISSIONS.REVOKE_ADMIN,
       PERMISSIONS.CHANGE_ADMIN_ROLES,
-      PERMISSIONS.VIEW_AUDIT_LOGS,
-      PERMISSIONS.VIEW_SETTINGS,
       PERMISSIONS.MANAGE_SETTINGS
     ];
     for (const perm of opsBlocked) {
@@ -114,22 +128,32 @@ describe('Stage 2 & 3: Admin RBAC, Team Management & Access Security Suite', () 
     }
 
     // 1.3 Recruiter: recruitment-specific permissions
-    assert.equal(hasPermission(ADMIN_ROLES.RECRUITER, PERMISSIONS.MANAGE_CANDIDATES), true);
-    assert.equal(hasPermission(ADMIN_ROLES.RECRUITER, PERMISSIONS.MANAGE_JOBS), true);
-    assert.equal(hasPermission(ADMIN_ROLES.RECRUITER, PERMISSIONS.MANAGE_APPLICATIONS), true);
+    assert.equal(hasPermission(ADMIN_ROLES.RECRUITER, PERMISSIONS.VIEW_CANDIDATES), true);
+    assert.equal(hasPermission(ADMIN_ROLES.RECRUITER, PERMISSIONS.VIEW_INTERVIEWS), true);
     assert.equal(hasPermission(ADMIN_ROLES.RECRUITER, PERMISSIONS.MONITOR_INTERVIEWS), true);
+    assert.equal(hasPermission(ADMIN_ROLES.RECRUITER, PERMISSIONS.VIEW_JOBS), true);
+    assert.equal(hasPermission(ADMIN_ROLES.RECRUITER, PERMISSIONS.MANAGE_JOBS), true);
+    assert.equal(hasPermission(ADMIN_ROLES.RECRUITER, PERMISSIONS.VIEW_APPLICATIONS), true);
+    assert.equal(hasPermission(ADMIN_ROLES.RECRUITER, PERMISSIONS.MANAGE_APPLICATIONS), true);
+    assert.equal(hasPermission(ADMIN_ROLES.RECRUITER, PERMISSIONS.VIEW_OPERATIONAL_ANALYTICS), true);
     assert.equal(hasPermission(ADMIN_ROLES.RECRUITER, PERMISSIONS.MANAGE_TEAM), false);
     assert.equal(hasPermission(ADMIN_ROLES.RECRUITER, PERMISSIONS.MANAGE_SETTINGS), false);
 
-    // 1.4 Support Admin: support tickets & account assistance
+    // 1.4 Support Admin: support tickets & account assistance (VIEW_CANDIDATES, VIEW_INTERVIEWS)
     assert.equal(hasPermission(ADMIN_ROLES.SUPPORT_ADMIN, PERMISSIONS.HANDLE_SUPPORT_TICKETS), true);
     assert.equal(hasPermission(ADMIN_ROLES.SUPPORT_ADMIN, PERMISSIONS.VIEW_SUPPORT_TICKETS), true);
+    assert.equal(hasPermission(ADMIN_ROLES.SUPPORT_ADMIN, PERMISSIONS.VIEW_EMPLOYERS), true);
+    assert.equal(hasPermission(ADMIN_ROLES.SUPPORT_ADMIN, PERMISSIONS.VIEW_CANDIDATES), true);
+    assert.equal(hasPermission(ADMIN_ROLES.SUPPORT_ADMIN, PERMISSIONS.VIEW_INTERVIEWS), true);
     assert.equal(hasPermission(ADMIN_ROLES.SUPPORT_ADMIN, PERMISSIONS.MANAGE_TEAM), false);
     assert.equal(hasPermission(ADMIN_ROLES.SUPPORT_ADMIN, PERMISSIONS.MANAGE_SETTINGS), false);
 
-    // 1.5 Analyst: strictly read-only aggregate views and exports
+    // 1.5 Analyst: strictly read-only aggregate views, email monitoring, and exports
     // Per Amendment 7: VIEW_AUDIT_LOGS, VIEW_SETTINGS, and VIEW_SUPPORT_TICKETS are excluded
+    assert.equal(hasPermission(ADMIN_ROLES.ANALYST, PERMISSIONS.VIEW_CANDIDATES), true);
+    assert.equal(hasPermission(ADMIN_ROLES.ANALYST, PERMISSIONS.VIEW_INTERVIEWS), true);
     assert.equal(hasPermission(ADMIN_ROLES.ANALYST, PERMISSIONS.VIEW_OPERATIONAL_ANALYTICS), true);
+    assert.equal(hasPermission(ADMIN_ROLES.ANALYST, PERMISSIONS.VIEW_EMAIL_MONITORING), true);
     assert.equal(hasPermission(ADMIN_ROLES.ANALYST, PERMISSIONS.EXPORT_REPORTS), true);
     assert.equal(hasPermission(ADMIN_ROLES.ANALYST, PERMISSIONS.VIEW_AUDIT_LOGS), false);
     assert.equal(hasPermission(ADMIN_ROLES.ANALYST, PERMISSIONS.VIEW_SETTINGS), false);
@@ -746,5 +770,179 @@ describe('Stage 2 & 3: Admin RBAC, Team Management & Access Security Suite', () 
 
     assert.equal(acceptRes.status, 200);
     assert.match(acceptRes.headers['cache-control'] || '', /no-store/i);
+  });
+
+  // ========================================================
+  // 20. Candidate Management Oversight & Field-Level Redaction
+  // ========================================================
+  test('20. Candidate Management: Pagination capped at 100, role gating, and sensitive field redaction', async () => {
+    // 20.1 Super Admin can list candidates with capped pagination
+    const listRes = await request(app)
+      .get('/api/admin/candidates?limit=250')
+      .set('Authorization', `Bearer ${superAdminToken}`);
+
+    assert.equal(listRes.status, 200);
+    assert.equal(listRes.body.pagination.limit, 100, 'Pagination limit must be capped at 100');
+    assert.ok(Array.isArray(listRes.body.candidates));
+
+    // 20.2 Field-level redaction: no raw resume buffers or sensitive tokens
+    for (const c of listRes.body.candidates) {
+      assert.equal(c.resumeData, undefined, 'resumeData must be redacted');
+      assert.equal(c.resumeContent, undefined, 'resumeContent must be redacted');
+      assert.equal(c.resumeBuffer, undefined, 'resumeBuffer must be redacted');
+      assert.equal(c.password, undefined, 'password must be redacted');
+    }
+
+    // 20.3 Operations Admin (VIEW_CANDIDATES & MANAGE_CANDIDATES) can access candidates
+    const opsRes = await request(app)
+      .get('/api/admin/candidates')
+      .set('Authorization', `Bearer ${opsAdminToken}`);
+    assert.equal(opsRes.status, 200);
+
+    // 20.4 Analyst possesses VIEW_CANDIDATES -> 200 OK (read-only, redacted)
+    const analystRes = await request(app)
+      .get('/api/admin/candidates')
+      .set('Authorization', `Bearer ${analystToken}`);
+    assert.equal(analystRes.status, 200);
+    assert.ok(Array.isArray(analystRes.body.candidates));
+
+    // 20.5 Candidate token lacks administrative permission -> 403 Forbidden
+    const candRes = await request(app)
+      .get('/api/admin/candidates')
+      .set('Authorization', `Bearer ${candidateToken}`);
+    assert.equal(candRes.status, 403);
+  });
+
+  // ========================================================
+  // 21. Interview Management Oversight
+  // ========================================================
+  test('21. Interview Management: Read-only oversight, pagination cap, and role gating', async () => {
+    // 21.1 Operations Admin (VIEW_INTERVIEWS & MONITOR_INTERVIEWS) can list interviews with capped pagination
+    const listRes = await request(app)
+      .get('/api/admin/interviews?limit=500')
+      .set('Authorization', `Bearer ${opsAdminToken}`);
+
+    assert.equal(listRes.status, 200);
+    assert.equal(listRes.body.pagination.limit, 100, 'Pagination limit must be capped at 100');
+    assert.ok(Array.isArray(listRes.body.interviews));
+
+    // 21.2 Filtering by status works
+    const pendingRes = await request(app)
+      .get('/api/admin/interviews?status=Pending')
+      .set('Authorization', `Bearer ${opsAdminToken}`);
+    assert.equal(pendingRes.status, 200);
+    assert.ok(Array.isArray(pendingRes.body.interviews));
+
+    // 21.3 Analyst possesses VIEW_INTERVIEWS -> 200 OK (read-only oversight)
+    const analystRes = await request(app)
+      .get('/api/admin/interviews')
+      .set('Authorization', `Bearer ${analystToken}`);
+    assert.equal(analystRes.status, 200);
+    assert.ok(Array.isArray(analystRes.body.interviews));
+
+    // 21.4 Candidate token lacks administrative permission -> 403 Forbidden
+    const candRes = await request(app)
+      .get('/api/admin/interviews')
+      .set('Authorization', `Bearer ${candidateToken}`);
+    assert.equal(candRes.status, 403);
+  });
+
+  // ========================================================
+  // 22. Email & Notification Monitoring
+  // ========================================================
+  test('22. Email & Notification Monitoring: Honest delivery tracking without exposing secrets', async () => {
+    // 22.1 Analyst possesses VIEW_EMAIL_MONITORING & VIEW_OPERATIONAL_ANALYTICS -> 200 OK
+    const monRes = await request(app)
+      .get('/api/admin/email-monitoring')
+      .set('Authorization', `Bearer ${analystToken}`);
+
+    assert.equal(monRes.status, 200);
+    assert.equal(monRes.body.success, true);
+    assert.ok(monRes.body.monitoring);
+
+    const m = monRes.body.monitoring;
+    assert.ok('providerConfigured' in m);
+    assert.ok('deliveryStates' in m);
+    assert.ok('generated' in m.deliveryStates);
+    assert.ok('blocked' in m.deliveryStates);
+    assert.ok('accepted' in m.deliveryStates);
+    assert.ok('failed' in m.deliveryStates);
+
+    // 22.2 No API keys, credentials, or provider secrets exposed
+    const bodyStr = JSON.stringify(monRes.body);
+    assert.equal(bodyStr.includes('re_'), false, 'Resend API keys must not be exposed');
+    assert.equal(bodyStr.includes('api_key'), false, 'API keys must not be exposed');
+    assert.equal(bodyStr.includes('password'), false, 'Passwords must not be exposed');
+  });
+
+  // ========================================================
+  // 23. Client-Server Permissions Matrix Parity (Item 8)
+  // ========================================================
+  test('23. Client and server permission constants and role matrices are in 100% lockstep parity', () => {
+    // 23.1 Canonical role identifiers parity
+    assert.deepEqual(
+      Object.keys(ADMIN_ROLES).sort(),
+      Object.keys(CLIENT_ROLES).sort(),
+      'Admin role keys must match between server and client'
+    );
+    for (const key of Object.keys(ADMIN_ROLES)) {
+      assert.equal(
+        ADMIN_ROLES[key],
+        CLIENT_ROLES[key],
+        `Role constant ${key} value must match between server and client`
+      );
+    }
+
+    // 23.2 Fine-grained permission constants parity
+    assert.deepEqual(
+      Object.keys(PERMISSIONS).sort(),
+      Object.keys(CLIENT_PERMISSIONS).sort(),
+      'Permission keys must match between server and client'
+    );
+    for (const key of Object.keys(PERMISSIONS)) {
+      assert.equal(
+        PERMISSIONS[key],
+        CLIENT_PERMISSIONS[key],
+        `Permission constant ${key} value must match between server and client`
+      );
+    }
+
+    // 23.3 Table-driven role-by-permission matrix parity
+    assert.deepEqual(
+      Object.keys(ROLE_PERMISSIONS).sort(),
+      Object.keys(CLIENT_ROLE_PERMISSIONS).sort(),
+      'Role permissions matrix keys must match between server and client'
+    );
+    for (const role of Object.keys(ROLE_PERMISSIONS)) {
+      const serverPerms = [...ROLE_PERMISSIONS[role]].sort();
+      const clientPerms = [...CLIENT_ROLE_PERMISSIONS[role]].sort();
+      assert.deepEqual(
+        serverPerms,
+        clientPerms,
+        `Role '${role}' permissions must be identical between server and client`
+      );
+    }
+
+    // 23.4 Normalization logic parity across canonical, legacy, and edge inputs
+    const testCases = [
+      'super_admin',
+      'owner',
+      'operations_admin',
+      'ops_admin',
+      'recruiter',
+      'support_admin',
+      'analyst',
+      null,
+      undefined,
+      '',
+      'unknown_role'
+    ];
+    for (const tc of testCases) {
+      assert.equal(
+        normalizeAdminRole(tc),
+        clientNormalizeAdminRole(tc),
+        `normalizeAdminRole('${tc}') must return identical values between server and client`
+      );
+    }
   });
 });

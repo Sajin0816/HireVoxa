@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { Outlet, NavLink, Link, useNavigate, useLocation } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import LogoutModal from '../components/common/LogoutModal';
+import { hasPermission, PERMISSIONS } from '../utils/permissions';
 import {
   LayoutDashboard,
   Users,
@@ -17,7 +18,10 @@ import {
   X,
   Shield,
   ExternalLink,
-  DollarSign
+  DollarSign,
+  UserCheck,
+  Calendar,
+  Mail
 } from 'lucide-react';
 
 export default function AdminLayout() {
@@ -45,28 +49,38 @@ export default function AdminLayout() {
     }
   };
 
-  const adminRole = user?.adminRole || 'owner';
+  const adminRole = user?.adminRole || 'super_admin';
 
   const roleBadgeConfig = {
-    owner: { label: 'Platform Owner', color: 'bg-amber-500/10 text-amber-400 border-amber-500/30' },
+    super_admin: { label: 'Super Admin', color: 'bg-amber-500/10 text-amber-400 border-amber-500/30' },
+    owner: { label: 'Super Admin', color: 'bg-amber-500/10 text-amber-400 border-amber-500/30' },
+    operations_admin: { label: 'Operations Admin', color: 'bg-cyan-500/10 text-cyan-400 border-cyan-500/30' },
     ops_admin: { label: 'Operations Admin', color: 'bg-cyan-500/10 text-cyan-400 border-cyan-500/30' },
+    recruiter: { label: 'Recruiter Admin', color: 'bg-emerald-500/10 text-emerald-400 border-emerald-500/30' },
+    support_admin: { label: 'Support Admin', color: 'bg-blue-500/10 text-blue-400 border-blue-500/30' },
     analyst: { label: 'Read-only Analyst', color: 'bg-purple-500/10 text-purple-400 border-purple-500/30' }
   };
 
-  const currentBadge = roleBadgeConfig[adminRole] || roleBadgeConfig.owner;
+  const currentBadge = roleBadgeConfig[adminRole] || roleBadgeConfig.super_admin;
 
   const navItems = [
     { label: 'Overview', to: '/admin', end: true, icon: LayoutDashboard },
-    { label: 'User Management', to: '/admin/users', icon: Users },
-    { label: 'Companies & Verification', to: '/admin/companies', icon: Building2 },
-    { label: 'Job Moderation', to: '/admin/jobs', icon: Briefcase },
-    { label: 'Hiring Oversight', to: '/admin/applications', icon: GitPullRequest },
-    { label: 'Revenue & Billing', to: '/admin/billing', icon: DollarSign },
-    { label: 'Support & Issues', to: '/admin/support', icon: LifeBuoy },
-    { label: 'Audit Logs', to: '/admin/audit-logs', icon: ShieldAlert },
-    { label: 'Reports & Exports', to: '/admin/reports', icon: FileSpreadsheet },
-    { label: 'Platform Settings', to: '/admin/settings', icon: Settings }
+    { label: 'Team Management', to: '/admin/team', icon: Shield, permission: PERMISSIONS.MANAGE_TEAM },
+    { label: 'User Directory', to: '/admin/users', icon: Users, permission: PERMISSIONS.VIEW_EMPLOYERS },
+    { label: 'Candidates', to: '/admin/candidates', icon: UserCheck, permission: PERMISSIONS.VIEW_CANDIDATES },
+    { label: 'Interviews', to: '/admin/interviews', icon: Calendar, permission: PERMISSIONS.VIEW_INTERVIEWS },
+    { label: 'Companies & Verification', to: '/admin/companies', icon: Building2, permission: PERMISSIONS.VIEW_EMPLOYERS },
+    { label: 'Job Moderation', to: '/admin/jobs', icon: Briefcase, permission: PERMISSIONS.VIEW_JOBS },
+    { label: 'Hiring Oversight', to: '/admin/applications', icon: GitPullRequest, permission: PERMISSIONS.VIEW_APPLICATIONS },
+    { label: 'Email & Notifications', to: '/admin/email-monitoring', icon: Mail, permission: PERMISSIONS.VIEW_EMAIL_MONITORING },
+    { label: 'Revenue & Billing', to: '/admin/billing', icon: DollarSign, permission: PERMISSIONS.VIEW_FINANCIALS },
+    { label: 'Support & Issues', to: '/admin/support', icon: LifeBuoy, permission: PERMISSIONS.VIEW_SUPPORT_TICKETS },
+    { label: 'Audit Logs', to: '/admin/audit-logs', icon: ShieldAlert, permission: PERMISSIONS.VIEW_AUDIT_LOGS },
+    { label: 'Reports & Exports', to: '/admin/reports', icon: FileSpreadsheet, permission: PERMISSIONS.EXPORT_REPORTS },
+    { label: 'Platform Settings', to: '/admin/settings', icon: Settings, permission: PERMISSIONS.VIEW_SETTINGS }
   ];
+
+  const visibleNavItems = navItems.filter((item) => !item.permission || hasPermission(adminRole, item.permission));
 
   return (
     <div className="min-h-screen bg-[#090909] text-[#F5F5F5] flex flex-col md:flex-row font-sans">
@@ -120,7 +134,7 @@ export default function AdminLayout() {
 
           {/* Nav List */}
           <nav className="p-3 space-y-1">
-            {navItems.map((item) => {
+            {visibleNavItems.map((item) => {
               const Icon = item.icon;
               return (
                 <NavLink

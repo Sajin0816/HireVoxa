@@ -374,7 +374,9 @@ export const demoLogin = async (req, res, next) => {
  * - Sets password and activates administrator account
  */
 export const acceptInvitation = async (req, res, next) => {
-  res.set('Cache-Control', 'no-store');
+  res.set('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+  res.set('Pragma', 'no-cache');
+  res.set('Expires', '0');
   try {
     const { token, name, password } = req.body;
 
