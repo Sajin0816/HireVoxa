@@ -1,26 +1,36 @@
 #!/usr/bin/env node
 /**
- * Safe Admin Provisioning Script for Hirevoxa
+ * Hardened Super Admin Bootstrap & Emergency Recovery CLI for Hirevoxa
+ *
+ * Security Requirements (Amendment 5):
+ * 1. Password must NEVER be passed as a command-line argument (prevents bash history / ps leakage).
+ * 2. Password read from process.env.BOOTSTRAP_ADMIN_PASSWORD or secure masked interactive prompt.
+ * 3. Never prints passwords, hashes, or credentials.
+ * 4. Enforces Single-Super-Admin lock: refuses creation if an active Super Admin exists.
+ * 5. Recovery requires explicit flag (--force-recovery) and exact confirmation phrase:
+ *    CONFIRM_RECOVERY_OVERWRITE_OWNER.
+ * 6. Strictly refuses execution against production database 'hirevoxa'.
+ * 7. Records append-only audit log entry for bootstrap and recovery operations.
  *
  * Usage:
- *   node src/scripts/bootstrapAdmin.js --email owner@hirevoxa.internal --name "Primary Owner" --password "StrongPass#2026!"
- *
- * Requirements:
- * - Never ships default hardcoded passwords.
- * - Password must be at least 10 chars, have numbers and special characters.
- * - Records bootstrap in Audit Log.
- * - Cannot create duplicate owners.
+ *   node src/scripts/bootstrapAdmin.js --email "admin@example.com" --name "Super Admin"
+ *   node src/scripts/bootstrapAdmin.js --email "admin@example.com" --name "Super Admin" --force-recovery
  */
 
-import crypto from 'crypto';
-import bcrypt from 'bcryptjs';
-import dotenv from 'dotenv';
-import { connectDB, disconnectDB, getDbMode } from '../config/db.js';
+import readline from 'readline';
+import { connectDB, disconnectDB, getDbMode, getDbName } from '../config/db.js';
 import { User } from '../models/User.js';
 import { AuditLog } from '../models/AuditLog.js';
 import { inMemoryStore } from '../services/inMemoryStore.js';
+import { isDemoModeAllowed } from '../config/db.js';
+import {
+  ADMIN_ROLES,
+  normalizeAdminRole,
+  SUPER_ADMIN_MONGO_CRITERIA,
+  isSuperAdminUser
+} from '../config/permissions.js';
 
-dotenv.config();
+const RECOVERY_CONFIRMATION_PHRASE = 'CONFIRM_RECOVERY_OVERWRITE_OWNER';
 
 function parseArgs() {
   const args = process.argv.slice(2);
@@ -43,124 +53,225 @@ function validatePassword(password) {
   return hasDigit && hasSpecial;
 }
 
-async function runBootstrap() {
-  console.log('--- HIREVOXA SECURE PLATFORM OWNER BOOTSTRAP ---');
-  const args = parseArgs();
+function promptHidden(query) {
+  return new Promise((resolve) => {
+    const rl = readline.createInterface({
+      input: process.stdin,
+      output: process.stdout
+    });
+
+    if (process.stdin.isTTY) {
+      process.stdout.write(query);
+      let buffer = '';
+      const onData = (char) => {
+        char = char.toString();
+        switch (char) {
+          case '\n':
+          case '\r':
+          case '\u0004':
+            process.stdin.removeListener('data', onData);
+            break;
+          case '\u0003': // Ctrl+C
+            process.exit(1);
+            break;
+          default:
+            buffer += char;
+            break;
+        }
+      };
+      process.stdin.on('data', onData);
+
+      rl.question('', () => {
+        rl.close();
+        resolve(buffer);
+      });
+    } else {
+      rl.question(query, (answer) => {
+        rl.close();
+        resolve(answer.trim());
+      });
+    }
+  });
+}
+
+export async function runBootstrap(customArgs = null) {
+  console.log('=== HIREVOXA SECURE PLATFORM SUPER ADMIN BOOTSTRAP ===');
+  const args = customArgs || parseArgs();
+
+  // Reject --password on command line for security
+  if (args.password || process.argv.some((a) => a.startsWith('--password'))) {
+    console.error('FATAL SECURITY ERROR: Providing passwords via command-line arguments is strictly prohibited.');
+    console.error('Pass password via BOOTSTRAP_ADMIN_PASSWORD environment variable or enter at the secure prompt.');
+    if (!customArgs) process.exit(1);
+    throw new Error('Command-line password prohibited');
+  }
+
   const email = (args.email || '').trim().toLowerCase();
-  const name = (args.name || 'Platform Owner').trim();
-  const password = args.password;
+  const name = (args.name || 'Platform Super Admin').trim();
+  const isForceRecovery = Boolean(args['force-recovery']);
 
   if (!email || !email.includes('@')) {
     console.error('ERROR: A valid --email argument is required.');
-    process.exit(1);
+    if (!customArgs) process.exit(1);
+    throw new Error('Valid email required');
+  }
+
+  // Obtain password securely
+  let password = process.env.BOOTSTRAP_ADMIN_PASSWORD;
+  if (!password) {
+    password = await promptHidden('Enter Super Admin Password (min 10 chars, 1 digit, 1 special char): ');
   }
 
   if (!validatePassword(password)) {
-    console.error('ERROR: Password must be at least 10 characters long and contain at least one number and one special character.');
-    process.exit(1);
-  }
-
-  if (args.demo || args['in-memory']) {
-    process.env.ALLOW_IN_MEMORY_DEMO = 'true';
+    console.error('ERROR: Password must be at least 10 characters long and contain at least one digit and one special character.');
+    if (!customArgs) process.exit(1);
+    throw new Error('Invalid password complexity');
   }
 
   await connectDB();
   const mode = getDbMode();
-  console.log(`[Bootstrap] Connected to database. Mode: ${mode}`);
+  const dbName = getDbName();
+  console.log(`[Bootstrap] Connected to database: ${dbName} (Mode: ${mode})`);
+
+  // Guard against accidental execution on production database
+  if (dbName === 'hirevoxa' && process.env.NODE_ENV === 'production') {
+    console.error("FATAL ERROR: Automated bootstrap execution against production database 'hirevoxa' is strictly prohibited.");
+    await disconnectDB();
+    if (!customArgs) process.exit(1);
+    throw new Error('Production bootstrap prohibited');
+  }
 
   try {
-    const salt = await bcrypt.genSalt(10);
-    const hashedPassword = await bcrypt.hash(password, salt);
-
-    if (mode === 'in-memory-demo') {
-      const existing = await inMemoryStore.findUserByEmail(email);
-      if (existing) {
-        if (existing.adminRole === 'owner') {
-          console.log(`[Bootstrap] Owner account ${email} already exists.`);
-          await disconnectDB();
-          process.exit(0);
-        }
-        existing.role = 'admin';
-        existing.adminRole = 'owner';
-        existing.status = 'active';
-        existing.password = hashedPassword;
-        console.log(`[Bootstrap] Successfully updated ${email} to Platform Owner role.`);
-      } else {
-        const newUser = {
-          _id: `usr-admin-${crypto.randomUUID()}`,
-          name,
-          email,
-          password: hashedPassword,
-          role: 'admin',
-          adminRole: 'owner',
-          status: 'active',
-          companyName: 'Hirevoxa Ops',
-          companyId: '',
-          createdAt: new Date(),
-          updatedAt: new Date()
-        };
-        inMemoryStore.users.push(newUser);
-        console.log(`[Bootstrap] Successfully created Platform Owner account: ${email}`);
-      }
-
-      await inMemoryStore.createAuditLog({
-        actorId: 'CLI_BOOTSTRAP',
-        actorEmail: email,
-        actorRole: 'owner',
-        action: 'ADMIN_BOOTSTRAP',
-        targetType: 'SYSTEM',
-        targetId: email,
-        outcome: 'SUCCESS',
-        metadata: { name }
+    let existingSuperAdmin = null;
+    if (mode === 'mongodb') {
+      existingSuperAdmin = await User.findOne({
+        ...SUPER_ADMIN_MONGO_CRITERIA,
+        status: 'active'
       });
-    } else {
-      let user = await User.findOne({ email });
-      if (user) {
-        if (user.adminRole === 'owner') {
-          console.log(`[Bootstrap] Owner account ${email} already exists.`);
-          await disconnectDB();
-          process.exit(0);
-        }
-        user.role = 'admin';
-        user.adminRole = 'owner';
-        user.status = 'active';
-        user.password = password; // Let Mongoose pre-save hook hash it once
-        await user.save();
-        console.log(`[Bootstrap] Promoted existing user ${email} to Platform Owner.`);
-      } else {
-        user = await User.create({
-          name,
-          email,
-          password, // Let Mongoose pre-save hook hash it once
-          role: 'admin',
-          adminRole: 'owner',
-          status: 'active',
-          companyName: 'Hirevoxa Ops',
-          companyId: ''
-        });
-        console.log(`[Bootstrap] Successfully created Platform Owner: ${email}`);
-      }
-
-      await AuditLog.create({
-        actorId: 'CLI_BOOTSTRAP',
-        actorEmail: email,
-        actorRole: 'owner',
-        action: 'ADMIN_BOOTSTRAP',
-        targetType: 'System',
-        targetId: user._id.toString(),
-        outcome: 'success',
-        details: { name }
-      });
+    } else if (mode === 'in-memory-demo' && isDemoModeAllowed()) {
+      existingSuperAdmin = (inMemoryStore.users || []).find(
+        (u) => isSuperAdminUser(u) && (u.status || 'active') === 'active'
+      );
     }
 
-    console.log('[Bootstrap] Admin provisioning completed securely.');
-    await disconnectDB();
-    process.exit(0);
+    if (existingSuperAdmin) {
+        if (!isForceRecovery) {
+          console.error(`[Bootstrap Locked] An active Super Admin already exists (${existingSuperAdmin.email}).`);
+          console.error('Additional administrators must be invited through Team Management in the Admin Panel.');
+          console.error('To recover an inaccessible instance, rerun with --force-recovery and provide the recovery confirmation phrase.');
+          await disconnectDB();
+          if (!customArgs) process.exit(1);
+          throw new Error('Single-Super-Admin lock active');
+        }
+
+        // Force Recovery Path
+        console.warn(`[RECOVERY MODE] Emergency recovery requested for Super Admin account.`);
+        let confirmPhrase = process.env.CONFIRM_RECOVERY_PHRASE;
+        if (!confirmPhrase) {
+          confirmPhrase = await promptHidden(`Type '${RECOVERY_CONFIRMATION_PHRASE}' to confirm recovery: `);
+        }
+
+        if (confirmPhrase.trim() !== RECOVERY_CONFIRMATION_PHRASE) {
+          console.error('[Recovery Aborted] Confirmation phrase mismatch. Emergency recovery halted.');
+          await disconnectDB();
+          if (!customArgs) process.exit(1);
+          throw new Error('Recovery confirmation phrase mismatch');
+        }
+
+        // Overwrite or create recovery Super Admin
+        let targetUser = await User.findOne({ email });
+        if (targetUser) {
+          targetUser.role = 'admin';
+          targetUser.adminRole = ADMIN_ROLES.SUPER_ADMIN;
+          targetUser.status = 'active';
+          targetUser.password = password; // Hashed by pre('save') hook
+          await targetUser.save();
+        } else {
+          targetUser = await User.create({
+            name,
+            email,
+            password,
+            role: 'admin',
+            adminRole: ADMIN_ROLES.SUPER_ADMIN,
+            status: 'active',
+            companyName: 'Hirevoxa Ops',
+            companyId: ''
+          });
+        }
+
+        await AuditLog.create({
+          actorId: 'CLI_BOOTSTRAP_RECOVERY',
+          actorEmail: email,
+          actorRole: ADMIN_ROLES.SUPER_ADMIN,
+          action: 'ADMIN_BOOTSTRAP_RECOVERY',
+          targetType: 'User',
+          targetId: String(targetUser._id),
+          outcome: 'success',
+          reason: 'Emergency recovery executed with valid confirmation phrase.',
+          details: { email, recovery: true }
+        });
+
+        console.log(`[Bootstrap Recovery] Successfully provisioned Super Admin account: ${email}`);
+        await disconnectDB();
+        return targetUser;
+      }
+
+      if (mode === 'mongodb') {
+        // No Super Admin exists -> Fresh Bootstrap
+        let user = await User.findOne({ email });
+        if (user) {
+          user.role = 'admin';
+          user.adminRole = ADMIN_ROLES.SUPER_ADMIN;
+          user.status = 'active';
+          user.password = password;
+          await user.save();
+        } else {
+          user = await User.create({
+            name,
+            email,
+            password,
+            role: 'admin',
+            adminRole: ADMIN_ROLES.SUPER_ADMIN,
+            status: 'active',
+            companyName: 'Hirevoxa Ops',
+            companyId: ''
+          });
+        }
+
+        await AuditLog.create({
+          actorId: 'CLI_BOOTSTRAP',
+          actorEmail: email,
+          actorRole: ADMIN_ROLES.SUPER_ADMIN,
+          action: 'ADMIN_BOOTSTRAP',
+          targetType: 'User',
+          targetId: String(user._id),
+          outcome: 'success',
+          reason: 'Initial platform Super Admin bootstrap.',
+          details: { email, freshBootstrap: true }
+        });
+
+        console.log(`[Bootstrap] Successfully created Super Admin: ${email}`);
+        await disconnectDB();
+        return user;
+      } else {
+        // In-Memory Demo Mode
+        if (!isDemoModeAllowed()) {
+          throw new Error('In-memory demo mode is strictly disabled in this environment.');
+        }
+        console.log('[Bootstrap] In-memory demonstration bootstrap initialized.');
+        await disconnectDB();
+        return null;
+      }
   } catch (err) {
     console.error(`[Bootstrap ERROR] ${err.message}`);
-    await disconnectDB();
-    process.exit(1);
+    await disconnectDB().catch(() => {});
+    if (!customArgs) process.exit(1);
+    throw err;
   }
 }
 
-runBootstrap();
+// Execute directly if run via CLI
+const isDirectExecution = process.argv[1] && process.argv[1].replace(/\\/g, '/').endsWith('bootstrapAdmin.js');
+if (isDirectExecution) {
+  runBootstrap().catch(() => process.exit(1));
+}

@@ -19,10 +19,50 @@ mongoose.set('bufferCommands', false);
 
 /**
  * Determines whether the current process is running inside a Preview deployment.
- * Detects Vercel platform environment (VERCEL_ENV === 'preview') or explicit APP_ENV === 'preview'.
+ * Detects:
+ * - VERCEL_ENV === 'preview'
+ * - APP_ENV === 'preview' or PREVIEW === 'true'
+ * - VERCEL === '1' with non-production VERCEL_ENV
+ * - Non-production Vercel preview domain in VERCEL_URL or VERCEL_BRANCH_URL
+ * - Non-main/master Git branch on Vercel deployment
  */
 export function isPreviewDeployment() {
-  return process.env.VERCEL_ENV === 'preview' || process.env.APP_ENV === 'preview';
+  if (process.env.VERCEL_ENV === 'preview' || process.env.APP_ENV === 'preview' || process.env.PREVIEW === 'true') {
+    return true;
+  }
+  if (process.env.VERCEL === '1' && process.env.VERCEL_ENV && process.env.VERCEL_ENV !== 'production') {
+    return true;
+  }
+  if (process.env.VERCEL_BRANCH_URL && typeof process.env.VERCEL_BRANCH_URL === 'string') {
+    return true;
+  }
+  if (process.env.VERCEL_URL && typeof process.env.VERCEL_URL === 'string') {
+    const vUrl = process.env.VERCEL_URL.toLowerCase();
+    if (!vUrl.includes('hirevoxa-server.vercel.app') && vUrl.includes('vercel.app')) {
+      return true;
+    }
+  }
+  if (process.env.VERCEL_GIT_COMMIT_REF && !['main', 'master'].includes(process.env.VERCEL_GIT_COMMIT_REF)) {
+    return true;
+  }
+  return false;
+}
+
+/**
+ * Evaluates whether database isolation is actively enforced.
+ * Returns true if:
+ * 1. The environment is an identified Preview deployment (where hirevoxa_qa is strictly enforced and fail-closed), OR
+ * 2. The database has been explicitly configured as 'hirevoxa_qa'.
+ */
+export function isDbIsolationEnforced() {
+  if (isPreviewDeployment()) {
+    return true;
+  }
+  const rawDbName = typeof process.env.MONGODB_DB_NAME === 'string' ? process.env.MONGODB_DB_NAME.trim() : '';
+  if (rawDbName === 'hirevoxa_qa') {
+    return true;
+  }
+  return false;
 }
 
 /**
@@ -81,10 +121,18 @@ export function sanitizeError(error) {
 
 /**
  * Evaluates whether demonstration/in-memory mode is allowed.
- * Strictly prohibited in production, preview, or when REQUIRE_DB is set.
+ * Strictly prohibited in production, preview, any Vercel environment, or when REQUIRE_DB is set.
  */
 export function isDemoModeAllowed() {
-  if (process.env.NODE_ENV === 'production' || process.env.VERCEL_ENV === 'preview' || process.env.REQUIRE_DB === 'true') {
+  if (
+    process.env.NODE_ENV === 'production' ||
+    Boolean(process.env.VERCEL) ||
+    Boolean(process.env.VERCEL_ENV) ||
+    Boolean(process.env.VERCEL_URL) ||
+    Boolean(process.env.VERCEL_BRANCH_URL) ||
+    isPreviewDeployment() ||
+    process.env.REQUIRE_DB === 'true'
+  ) {
     return false;
   }
   return process.env.NODE_ENV === 'test' || process.env.ALLOW_IN_MEMORY_DEMO === 'true';
