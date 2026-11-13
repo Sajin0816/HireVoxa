@@ -171,6 +171,13 @@ export async function connectDB(overrideUri = null) {
   // Enforce fail-closed database name resolution upfront
   const targetDbName = resolveDbName();
 
+  // Test database safety guard (P8): Automated tests and test scripts are strictly prohibited from connecting to production 'hirevoxa'
+  if (process.env.NODE_ENV === 'test' || process.env.IS_TEST_RUNNER === 'true') {
+    if (targetDbName === 'hirevoxa') {
+      throw new Error("[Hirevoxa DB Safety Guard] Automated tests and test scripts are strictly prohibited from connecting to the production database 'hirevoxa'.");
+    }
+  }
+
   const uri = overrideUri !== null ? overrideUri : getMongoUri();
 
   if (!uri || uri.trim() === '') {

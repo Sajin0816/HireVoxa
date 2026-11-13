@@ -18,6 +18,14 @@ export { ADMIN_ROLES, PERMISSIONS, normalizeAdminRole, hasPermission, redactSens
  * Suspended or demoted accounts are immediately rejected on the very next request.
  */
 export const requireAdmin = async (req, res, next) => {
+  // P7: Platform administrative routes accept ONLY Authorization: Bearer <token>.
+  // Session cookies are strictly ignored for administrative routes to eliminate cross-site request forgery.
+  const authHeader = req.headers.authorization;
+  if (!authHeader || !authHeader.startsWith('Bearer ')) {
+    const error = 'Access denied: Administrative endpoints require an explicit Authorization Bearer token. Cookie authentication is not accepted.';
+    return res.status(401).json({ success: false, error, message: error });
+  }
+
   if (!req.user || !req.user.id) {
     const error = 'Access denied: platform administration privileges required.';
     return res.status(403).json({ success: false, error, message: error });

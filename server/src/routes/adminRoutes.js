@@ -84,8 +84,8 @@ router.get('/applications', requirePermission(PERMISSIONS.VIEW_APPLICATIONS, PER
 router.patch('/applications/:id/intervene', requirePermission(PERMISSIONS.MANAGE_APPLICATIONS), interveneApplication);
 
 // Interview Oversight (Stage 4 Scope D: Read-only oversight, pagination, filters)
-router.get('/interviews', requirePermission(PERMISSIONS.VIEW_INTERVIEWS, PERMISSIONS.MONITOR_INTERVIEWS), getAdminInterviews);
-router.get('/interviews/:id', requirePermission(PERMISSIONS.VIEW_INTERVIEWS, PERMISSIONS.MONITOR_INTERVIEWS), getAdminInterviewById);
+router.get('/interviews', requirePermission(PERMISSIONS.VIEW_INTERVIEWS), getAdminInterviews);
+router.get('/interviews/:id', requirePermission(PERMISSIONS.VIEW_INTERVIEWS), getAdminInterviewById);
 
 // Email & Notification Monitoring (Stage 4 Scope E: Honest delivery tracking)
 router.get('/email-monitoring', requirePermission(PERMISSIONS.VIEW_EMAIL_MONITORING, PERMISSIONS.VIEW_OPERATIONAL_ANALYTICS), getEmailMonitoring);

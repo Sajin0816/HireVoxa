@@ -43,3 +43,6 @@ server/storage/resumes/
 
 # Local browser test profiles
 .chrome-qa-profile/
+
+# QA test scratch directory (contains temporary QA outbox during test verification)
+scratch/

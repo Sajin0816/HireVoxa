@@ -133,9 +133,9 @@ export async function runBootstrap(customArgs = null) {
   const dbName = getDbName();
   console.log(`[Bootstrap] Connected to database: ${dbName} (Mode: ${mode})`);
 
-  // Guard against accidental execution on production database
-  if (dbName === 'hirevoxa' && process.env.NODE_ENV === 'production') {
-    console.error("FATAL ERROR: Automated bootstrap execution against production database 'hirevoxa' is strictly prohibited.");
+  // Guard against accidental execution on production database: strictly prohibited in ANY environment
+  if (dbName === 'hirevoxa') {
+    console.error("FATAL ERROR: Bootstrap execution against production database 'hirevoxa' is strictly prohibited.");
     await disconnectDB();
     if (!customArgs) process.exit(1);
     throw new Error('Production bootstrap prohibited');

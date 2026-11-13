@@ -7,7 +7,9 @@ import { PRICING_CONFIG } from '../src/config/pricing.js';
 
 describe('Phase 5 — Monetization System Tests', () => {
   let companyCookie;
+  let companyToken;
   let adminCookie;
+  let adminToken;
   let candidateCookie;
 
   before(async () => {
@@ -19,6 +21,7 @@ describe('Phase 5 — Monetization System Tests', () => {
       .send({ email: 'richardfeynman@gmail.com', password: 'password123' });
     assert.equal(compRes.status, 200);
     companyCookie = compRes.headers['set-cookie'];
+    companyToken = compRes.body.token;
 
     // Login as admin
     const adminRes = await request(app)
@@ -26,6 +29,7 @@ describe('Phase 5 — Monetization System Tests', () => {
       .send({ email: 'owner@hirevoxa.internal', password: 'password123' });
     assert.equal(adminRes.status, 200);
     adminCookie = adminRes.headers['set-cookie'];
+    adminToken = adminRes.body.token;
 
     // Login as candidate
     const candRes = await request(app)
@@ -261,7 +265,7 @@ describe('Phase 5 — Monetization System Tests', () => {
     test('GET /api/billing/admin/metrics returns consolidated revenue metrics', async () => {
       const res = await request(app)
         .get('/api/billing/admin/metrics')
-        .set('Cookie', adminCookie);
+        .set('Authorization', `Bearer ${adminToken}`);
 
       assert.equal(res.status, 200);
       assert.equal(res.body.success, true);
@@ -273,7 +277,7 @@ describe('Phase 5 — Monetization System Tests', () => {
     test('Non-admin users cannot access admin revenue metrics (RBAC)', async () => {
       const res = await request(app)
         .get('/api/billing/admin/metrics')
-        .set('Cookie', companyCookie);
+        .set('Authorization', `Bearer ${companyToken}`);
 
       assert.equal(res.status, 403);
     });
@@ -294,7 +298,7 @@ describe('Phase 5 — Monetization System Tests', () => {
 
       const res = await request(app)
         .post(`/api/billing/admin/placements/${newFee._id}/waive`)
-        .set('Cookie', adminCookie)
+        .set('Authorization', `Bearer ${adminToken}`)
         .send({
           reason: 'Special promotional pilot waiver approved by VP of Sales'
         });
@@ -311,7 +315,7 @@ describe('Phase 5 — Monetization System Tests', () => {
     test('Admin can export billing records as CSV', async () => {
       const res = await request(app)
         .get('/api/billing/admin/export')
-        .set('Cookie', adminCookie);
+        .set('Authorization', `Bearer ${adminToken}`);
 
       assert.equal(res.status, 200);
       assert.equal(res.headers['content-type'], 'text/csv; charset=utf-8');

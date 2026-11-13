@@ -47,6 +47,21 @@ const userSchema = new mongoose.Schema(
   { timestamps: true }
 );
 
+// Validate that admin accounts always possess an explicit canonical adminRole on creation or role modification
+userSchema.pre('validate', function (next) {
+  if (this.role === 'admin') {
+    if (this.isNew || this.isModified('role') || this.isModified('adminRole')) {
+      const canonicalRoles = ['super_admin', 'operations_admin', 'recruiter', 'support_admin', 'analyst'];
+      if (!this.adminRole || !canonicalRoles.includes(this.adminRole)) {
+        return next(
+          new Error('Admin accounts must be assigned an explicit, canonical adminRole (super_admin, operations_admin, recruiter, support_admin, analyst). Null, empty, or legacy role strings are strictly prohibited for new or modified records.')
+        );
+      }
+    }
+  }
+  next();
+});
+
 // Password hash hook
 userSchema.pre('save', async function (next) {
   if (!this.isModified('password')) return next();

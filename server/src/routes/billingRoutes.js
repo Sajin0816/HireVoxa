@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import { protect, authorize } from '../middleware/authMiddleware.js';
+import { requireAdmin, requirePermission, PERMISSIONS } from '../middleware/adminAuthMiddleware.js';
 import {
   getPricingConfig,
   getCompanyBilling,
@@ -29,10 +30,11 @@ router.post('/placements/:id/pay', protect, authorize('company', 'admin'), payPl
 router.post('/webhook', handleWebhook);
 
 // Admin Governance & Revenue Operations
-router.get('/admin/metrics', protect, authorize('admin'), getAdminBillingMetrics);
-router.post('/admin/invoices/generate', protect, authorize('admin'), adminGenerateInvoice);
-router.post('/admin/placements/:id/waive', protect, authorize('admin'), adminWaivePlacementFee);
-router.post('/admin/placements/:id/dispute', protect, authorize('admin'), adminDisputePlacementFee);
-router.get('/admin/export', protect, authorize('admin'), adminExportBillingCSV);
+// Gated by fine-grained permissions: VIEW_FINANCIALS for reads/exports, MANAGE_FINANCIALS for state/money mutations
+router.get('/admin/metrics', protect, requireAdmin, requirePermission(PERMISSIONS.VIEW_FINANCIALS), getAdminBillingMetrics);
+router.post('/admin/invoices/generate', protect, requireAdmin, requirePermission(PERMISSIONS.MANAGE_FINANCIALS), adminGenerateInvoice);
+router.post('/admin/placements/:id/waive', protect, requireAdmin, requirePermission(PERMISSIONS.MANAGE_FINANCIALS), adminWaivePlacementFee);
+router.post('/admin/placements/:id/dispute', protect, requireAdmin, requirePermission(PERMISSIONS.MANAGE_FINANCIALS), adminDisputePlacementFee);
+router.get('/admin/export', protect, requireAdmin, requirePermission(PERMISSIONS.VIEW_FINANCIALS), adminExportBillingCSV);
 
 export default router;

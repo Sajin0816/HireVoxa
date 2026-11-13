@@ -1175,11 +1175,28 @@ export async function inviteTeamMember(req, res, next) {
       return res.status(400).json({ success: false, message: 'A valid email format is required.' });
     }
 
-    const targetRole = normalizeAdminRole(role);
-    if (!targetRole || !Object.values(ADMIN_ROLES).includes(targetRole)) {
+    if (!role || typeof role !== 'string' || !role.trim()) {
       return res.status(400).json({
         success: false,
-        message: `Invalid administrator role. Allowed roles: ${Object.values(ADMIN_ROLES).join(', ')}`
+        message: `Administrator role is required. Allowed roles: ${Object.values(ADMIN_ROLES).join(', ')}`
+      });
+    }
+
+    const rawRole = role.trim().toLowerCase();
+    const canonicalRoles = Object.values(ADMIN_ROLES);
+    let targetRole = null;
+    if (canonicalRoles.includes(rawRole)) {
+      targetRole = rawRole;
+    } else if (rawRole === 'owner') {
+      targetRole = ADMIN_ROLES.SUPER_ADMIN;
+    } else if (rawRole === 'ops_admin') {
+      targetRole = ADMIN_ROLES.OPERATIONS_ADMIN;
+    }
+
+    if (!targetRole) {
+      return res.status(400).json({
+        success: false,
+        message: `Invalid administrator role. Allowed roles: ${canonicalRoles.join(', ')}`
       });
     }
 
@@ -1299,26 +1316,31 @@ export async function inviteTeamMember(req, res, next) {
     const frontendBase = resolveFrontendBaseUrl();
     const inviteUrl = `${frontendBase}/accept-invitation#token=${rawToken}`;
 
-    // Guarded local outbox: allowed STRICTLY in non-production with explicit QA flag, never on Vercel
+    // Guarded local outbox: allowed STRICTLY in non-production with explicit QA flag, never on Vercel, and NEVER against production database 'hirevoxa'
     const isVercel = Boolean(process.env.VERCEL || process.env.VERCEL_ENV || process.env.VERCEL_URL || process.env.VERCEL_BRANCH_URL);
     if (!isVercel && process.env.NODE_ENV !== 'production' && process.env.QA_LOCAL_OUTBOX === 'true') {
-      try {
-        const fs = await import('fs');
-        const path = await import('path');
-        const outboxDir = path.resolve(process.cwd(), 'scratch');
-        if (!fs.existsSync(outboxDir)) fs.mkdirSync(outboxDir, { recursive: true });
-        const outboxPath = path.join(outboxDir, 'qa_email_outbox.json');
-        const existingOutbox = fs.existsSync(outboxPath) ? JSON.parse(fs.readFileSync(outboxPath, 'utf8')) : [];
-        existingOutbox.push({
-          to: normalizedEmail,
-          role: targetRole,
-          inviteUrl,
-          rawToken,
-          createdAt: new Date().toISOString()
-        });
-        fs.writeFileSync(outboxPath, JSON.stringify(existingOutbox, null, 2));
-      } catch (err) {
-        console.warn('[QA Outbox Error]', err.message);
+      const activeDb = getDbName();
+      if (activeDb === 'hirevoxa') {
+        console.warn('[QA Outbox Refusal] Writing QA outbox against production database hirevoxa is strictly prohibited.');
+      } else {
+        try {
+          const fs = await import('fs');
+          const path = await import('path');
+          const outboxDir = path.resolve(process.cwd(), 'scratch');
+          if (!fs.existsSync(outboxDir)) fs.mkdirSync(outboxDir, { recursive: true });
+          const outboxPath = path.join(outboxDir, 'qa_email_outbox.json');
+          const existingOutbox = fs.existsSync(outboxPath) ? JSON.parse(fs.readFileSync(outboxPath, 'utf8')) : [];
+          existingOutbox.push({
+            to: normalizedEmail,
+            role: targetRole,
+            inviteUrl,
+            rawToken,
+            createdAt: new Date().toISOString()
+          });
+          fs.writeFileSync(outboxPath, JSON.stringify(existingOutbox, null, 2));
+        } catch (err) {
+          console.warn('[QA Outbox Error]', err.message);
+        }
       }
     }
 
@@ -1471,24 +1493,29 @@ export async function resendTeamInvitation(req, res, next) {
 
     const isVercelResend = Boolean(process.env.VERCEL || process.env.VERCEL_ENV || process.env.VERCEL_URL || process.env.VERCEL_BRANCH_URL);
     if (!isVercelResend && process.env.NODE_ENV !== 'production' && process.env.QA_LOCAL_OUTBOX === 'true') {
-      try {
-        const fs = await import('fs');
-        const path = await import('path');
-        const outboxDir = path.resolve(process.cwd(), 'scratch');
-        if (!fs.existsSync(outboxDir)) fs.mkdirSync(outboxDir, { recursive: true });
-        const outboxPath = path.join(outboxDir, 'qa_email_outbox.json');
-        const existingOutbox = fs.existsSync(outboxPath) ? JSON.parse(fs.readFileSync(outboxPath, 'utf8')) : [];
-        existingOutbox.push({
-          to: invite.email,
-          role: invite.role,
-          inviteUrl,
-          rawToken,
-          resend: true,
-          createdAt: new Date().toISOString()
-        });
-        fs.writeFileSync(outboxPath, JSON.stringify(existingOutbox, null, 2));
-      } catch (err) {
-        console.warn('[QA Outbox Error]', err.message);
+      const activeDb = getDbName();
+      if (activeDb === 'hirevoxa') {
+        console.warn('[QA Outbox Refusal] Writing QA outbox against production database hirevoxa is strictly prohibited.');
+      } else {
+        try {
+          const fs = await import('fs');
+          const path = await import('path');
+          const outboxDir = path.resolve(process.cwd(), 'scratch');
+          if (!fs.existsSync(outboxDir)) fs.mkdirSync(outboxDir, { recursive: true });
+          const outboxPath = path.join(outboxDir, 'qa_email_outbox.json');
+          const existingOutbox = fs.existsSync(outboxPath) ? JSON.parse(fs.readFileSync(outboxPath, 'utf8')) : [];
+          existingOutbox.push({
+            to: invite.email,
+            role: invite.role,
+            inviteUrl,
+            rawToken,
+            resend: true,
+            createdAt: new Date().toISOString()
+          });
+          fs.writeFileSync(outboxPath, JSON.stringify(existingOutbox, null, 2));
+        } catch (err) {
+          console.warn('[QA Outbox Error]', err.message);
+        }
       }
     }
 
@@ -1610,13 +1637,29 @@ export async function updateTeamMemberRole(req, res, next) {
       return res.status(404).json({ success: false, message: 'Administrator account not found.' });
     }
 
-    const targetRole = normalizeAdminRole(targetUser.adminRole);
-    const newRole = normalizeAdminRole(role);
-
-    if (!newRole || !Object.values(ADMIN_ROLES).includes(newRole)) {
+    if (!role || typeof role !== 'string' || !role.trim()) {
       return res.status(400).json({
         success: false,
-        message: `Invalid administrator role. Allowed roles: ${Object.values(ADMIN_ROLES).join(', ')}`
+        message: `Administrator role is required. Allowed roles: ${Object.values(ADMIN_ROLES).join(', ')}`
+      });
+    }
+
+    const targetRole = normalizeAdminRole(targetUser.adminRole);
+    const rawNewRole = role.trim().toLowerCase();
+    const canonicalRoles = Object.values(ADMIN_ROLES);
+    let newRole = null;
+    if (canonicalRoles.includes(rawNewRole)) {
+      newRole = rawNewRole;
+    } else if (rawNewRole === 'owner') {
+      newRole = ADMIN_ROLES.SUPER_ADMIN;
+    } else if (rawNewRole === 'ops_admin') {
+      newRole = ADMIN_ROLES.OPERATIONS_ADMIN;
+    }
+
+    if (!newRole) {
+      return res.status(400).json({
+        success: false,
+        message: `Invalid administrator role. Allowed roles: ${canonicalRoles.join(', ')}`
       });
     }
 

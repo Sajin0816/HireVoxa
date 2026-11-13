@@ -87,8 +87,8 @@ describe('Stage 2 & 3: Admin RBAC, Team Management & Access Security Suite', () 
       );
     }
 
-    // 1.2 Operations Admin: operational workflows allowed, security/team management blocked
-    // User Item 7: Operations Admin keeps VIEW_AUDIT_LOGS and VIEW_SETTINGS
+    // 1.2 Operations Admin: operational workflows allowed, security/team management and financial mutations blocked
+    // User Item 7: Operations Admin keeps VIEW_AUDIT_LOGS, VIEW_SETTINGS, and VIEW_FINANCIALS
     const opsAllowed = [
       PERMISSIONS.VIEW_EMPLOYERS,
       PERMISSIONS.MANAGE_EMPLOYERS,
@@ -99,7 +99,6 @@ describe('Stage 2 & 3: Admin RBAC, Team Management & Access Security Suite', () 
       PERMISSIONS.VIEW_APPLICATIONS,
       PERMISSIONS.MANAGE_APPLICATIONS,
       PERMISSIONS.VIEW_INTERVIEWS,
-      PERMISSIONS.MONITOR_INTERVIEWS,
       PERMISSIONS.VIEW_OPERATIONAL_ANALYTICS,
       PERMISSIONS.VIEW_EMAIL_MONITORING,
       PERMISSIONS.VIEW_AUDIT_LOGS,
@@ -117,7 +116,8 @@ describe('Stage 2 & 3: Admin RBAC, Team Management & Access Security Suite', () 
       PERMISSIONS.INVITE_ADMIN,
       PERMISSIONS.REVOKE_ADMIN,
       PERMISSIONS.CHANGE_ADMIN_ROLES,
-      PERMISSIONS.MANAGE_SETTINGS
+      PERMISSIONS.MANAGE_SETTINGS,
+      PERMISSIONS.MANAGE_FINANCIALS
     ];
     for (const perm of opsBlocked) {
       assert.equal(
@@ -127,17 +127,18 @@ describe('Stage 2 & 3: Admin RBAC, Team Management & Access Security Suite', () 
       );
     }
 
-    // 1.3 Recruiter: recruitment-specific permissions
+    // 1.3 Recruiter: recruitment-specific permissions (MANAGE_JOBS strictly revoked per P2)
     assert.equal(hasPermission(ADMIN_ROLES.RECRUITER, PERMISSIONS.VIEW_CANDIDATES), true);
     assert.equal(hasPermission(ADMIN_ROLES.RECRUITER, PERMISSIONS.VIEW_INTERVIEWS), true);
-    assert.equal(hasPermission(ADMIN_ROLES.RECRUITER, PERMISSIONS.MONITOR_INTERVIEWS), true);
     assert.equal(hasPermission(ADMIN_ROLES.RECRUITER, PERMISSIONS.VIEW_JOBS), true);
-    assert.equal(hasPermission(ADMIN_ROLES.RECRUITER, PERMISSIONS.MANAGE_JOBS), true);
+    assert.equal(hasPermission(ADMIN_ROLES.RECRUITER, PERMISSIONS.MANAGE_JOBS), false, 'Recruiter must NOT have MANAGE_JOBS');
     assert.equal(hasPermission(ADMIN_ROLES.RECRUITER, PERMISSIONS.VIEW_APPLICATIONS), true);
     assert.equal(hasPermission(ADMIN_ROLES.RECRUITER, PERMISSIONS.MANAGE_APPLICATIONS), true);
     assert.equal(hasPermission(ADMIN_ROLES.RECRUITER, PERMISSIONS.VIEW_OPERATIONAL_ANALYTICS), true);
     assert.equal(hasPermission(ADMIN_ROLES.RECRUITER, PERMISSIONS.MANAGE_TEAM), false);
     assert.equal(hasPermission(ADMIN_ROLES.RECRUITER, PERMISSIONS.MANAGE_SETTINGS), false);
+    assert.equal(hasPermission(ADMIN_ROLES.RECRUITER, PERMISSIONS.VIEW_FINANCIALS), false);
+    assert.equal(hasPermission(ADMIN_ROLES.RECRUITER, PERMISSIONS.MANAGE_FINANCIALS), false);
 
     // 1.4 Support Admin: support tickets & account assistance (VIEW_CANDIDATES, VIEW_INTERVIEWS)
     assert.equal(hasPermission(ADMIN_ROLES.SUPPORT_ADMIN, PERMISSIONS.HANDLE_SUPPORT_TICKETS), true);
@@ -817,7 +818,7 @@ describe('Stage 2 & 3: Admin RBAC, Team Management & Access Security Suite', () 
   // 21. Interview Management Oversight
   // ========================================================
   test('21. Interview Management: Read-only oversight, pagination cap, and role gating', async () => {
-    // 21.1 Operations Admin (VIEW_INTERVIEWS & MONITOR_INTERVIEWS) can list interviews with capped pagination
+    // 21.1 Operations Admin (VIEW_INTERVIEWS) can list interviews with capped pagination
     const listRes = await request(app)
       .get('/api/admin/interviews?limit=500')
       .set('Authorization', `Bearer ${opsAdminToken}`);
@@ -943,6 +944,183 @@ describe('Stage 2 & 3: Admin RBAC, Team Management & Access Security Suite', () 
         clientNormalizeAdminRole(tc),
         `normalizeAdminRole('${tc}') must return identical values between server and client`
       );
+    }
+  });
+
+  // ========================================================
+  // 24. Billing & Financial Routes Permission Gating (P2)
+  // ========================================================
+  test('24. Billing & Financial endpoints enforce VIEW_FINANCIALS vs MANAGE_FINANCIALS separation', async () => {
+    // 24.1 GET /api/billing/admin/metrics requires VIEW_FINANCIALS
+    // Super Admin: allowed
+    const saMetricsRes = await request(app)
+      .get('/api/billing/admin/metrics')
+      .set('Authorization', `Bearer ${superAdminToken}`);
+    assert.equal(saMetricsRes.status, 200);
+
+    // Operations Admin: allowed (holds VIEW_FINANCIALS)
+    const opsMetricsRes = await request(app)
+      .get('/api/billing/admin/metrics')
+      .set('Authorization', `Bearer ${opsAdminToken}`);
+    assert.equal(opsMetricsRes.status, 200);
+
+    // Analyst: rejected (does NOT hold VIEW_FINANCIALS)
+    const analystMetricsRes = await request(app)
+      .get('/api/billing/admin/metrics')
+      .set('Authorization', `Bearer ${analystToken}`);
+    assert.equal(analystMetricsRes.status, 403);
+
+    // 24.2 POST /api/billing/admin/invoices/generate requires MANAGE_FINANCIALS
+    // Operations Admin: rejected (403) because MANAGE_FINANCIALS is restricted to Super Admin
+    const opsInvoiceRes = await request(app)
+      .post('/api/billing/admin/invoices/generate')
+      .set('Authorization', `Bearer ${opsAdminToken}`)
+      .send({ companyId: 'comp-123', amount: 5000 });
+    assert.equal(opsInvoiceRes.status, 403);
+    assert.match(opsInvoiceRes.body.error, /manage_financials/);
+
+    // Super Admin: passes permission check (proceeds to controller validation)
+    const saInvoiceRes = await request(app)
+      .post('/api/billing/admin/invoices/generate')
+      .set('Authorization', `Bearer ${superAdminToken}`)
+      .send({});
+    // Controller returns 400 for missing body fields, proving MANAGE_FINANCIALS permission gate passed
+    assert.equal(saInvoiceRes.status, 400);
+  });
+
+  // ========================================================
+  // 25. No Null Admin Roles Enforcement (P3)
+  // ========================================================
+  test('25. Admin documents and endpoints strictly forbid null, empty, or unknown adminRole on write paths', async () => {
+    // 25.1 User model pre-validate hook forbids new admin documents with null or empty adminRole
+    const { User } = await import('../src/models/User.js');
+    const invalidAdmin = new User({
+      name: 'Illegal Admin',
+      email: 'illegal-admin@example.com',
+      password: 'StrongPassword123!',
+      role: 'admin',
+      adminRole: null
+    });
+    await assert.rejects(
+      async () => {
+        await invalidAdmin.validate();
+      },
+      /adminRole/
+    );
+
+    const emptyAdmin = new User({
+      name: 'Empty Admin',
+      email: 'empty-admin@example.com',
+      password: 'StrongPassword123!',
+      role: 'admin',
+      adminRole: ''
+    });
+    await assert.rejects(
+      async () => {
+        await emptyAdmin.validate();
+      },
+      /adminRole/
+    );
+
+    // 25.2 inviteTeamMember rejects null, empty, or unknown role strings with 400
+    const emptyInviteRes = await request(app)
+      .post('/api/admin/team/invite')
+      .set('Authorization', `Bearer ${superAdminToken}`)
+      .send({ email: 'valid-recipient@example.com', role: '' });
+    assert.equal(emptyInviteRes.status, 400);
+
+    const unknownInviteRes = await request(app)
+      .post('/api/admin/team/invite')
+      .set('Authorization', `Bearer ${superAdminToken}`)
+      .send({ email: 'valid-recipient@example.com', role: 'bogus_role' });
+    assert.equal(unknownInviteRes.status, 400);
+
+    // 25.3 updateTeamMemberRole rejects null, empty, or unknown role strings with 400
+    const emptyRoleUpdateRes = await request(app)
+      .patch('/api/admin/team/usr-admin-002/role')
+      .set('Authorization', `Bearer ${superAdminToken}`)
+      .send({ role: '' });
+    assert.equal(emptyRoleUpdateRes.status, 400);
+  });
+
+  // ========================================================
+  // 26. Uniform Admin Login Failure and Progressive Lockout (P4)
+  // ========================================================
+  test('26. Admin login failure responses are identical across unknown emails, bad passwords, and locked accounts', async () => {
+    // 26.1 Unknown email returns 401 'Invalid email or password.'
+    const unknownRes = await request(app)
+      .post('/api/auth/login')
+      .send({ email: 'doesnotexist-admin@hirevoxa.internal', password: 'somePassword123!' });
+    assert.equal(unknownRes.status, 401);
+    assert.equal(unknownRes.body.error, 'Invalid email or password.');
+
+    // 26.2 Wrong password returns identical 401 'Invalid email or password.'
+    const badPassRes = await request(app)
+      .post('/api/auth/login')
+      .send({ email: 'owner@hirevoxa.internal', password: 'wrongPassword123!' });
+    assert.equal(badPassRes.status, 401);
+    assert.equal(badPassRes.body.error, 'Invalid email or password.');
+
+    // 26.3 Simulate locked account: response remains identical 401 'Invalid email or password.'
+    const targetAdmin = inMemoryStore.users?.find((u) => u.email === 'owner@hirevoxa.internal');
+    if (targetAdmin) {
+      targetAdmin.lockoutUntil = new Date(Date.now() + 60000);
+      const lockedRes = await request(app)
+        .post('/api/auth/login')
+        .send({ email: 'owner@hirevoxa.internal', password: 'password123' });
+      assert.equal(lockedRes.status, 401);
+      assert.equal(lockedRes.body.error, 'Invalid email or password.');
+      // Restore for subsequent tests
+      targetAdmin.lockoutUntil = null;
+      targetAdmin.failedLoginAttempts = 0;
+    }
+  });
+
+  // ========================================================
+  // 27. CSRF Hardening: Admin Routes Reject Cookie-Only Auth (P7)
+  // ========================================================
+  test('27. Administrative endpoints reject cookie-only authentication and require Authorization Bearer token', async () => {
+    // 27.1 Attempting to call /api/admin/users with Cookie ONLY (no Authorization header) is rejected with 401
+    const cookieOnlyRes = await request(app)
+      .get('/api/admin/users')
+      .set('Cookie', [`hirevoxa_token=${superAdminToken}`]);
+    assert.equal(cookieOnlyRes.status, 401);
+    assert.match(cookieOnlyRes.body.error, /Authorization Bearer token/);
+
+    // 27.2 Providing the Authorization Bearer header succeeds
+    const bearerRes = await request(app)
+      .get('/api/admin/users')
+      .set('Authorization', `Bearer ${superAdminToken}`);
+    assert.equal(bearerRes.status, 200);
+
+    // 27.3 Non-admin client/candidate endpoints continue accepting session cookie (no breakage)
+    const clientMeRes = await request(app)
+      .get('/api/auth/me')
+      .set('Cookie', [`hirevoxa_token=${candidateToken}`]);
+    assert.equal(clientMeRes.status, 200);
+    assert.equal(clientMeRes.body.user.role, 'candidate');
+  });
+
+  // ========================================================
+  // 28. Production Database Safety Guard (P8)
+  // ========================================================
+  test('28. Database configuration strictly aborts connection if test runner resolves to production database hirevoxa', async () => {
+    const { connectDB } = await import('../src/config/db.js');
+    const originalDbName = process.env.MONGODB_DB_NAME;
+    const originalNodeEnv = process.env.NODE_ENV;
+
+    try {
+      process.env.MONGODB_DB_NAME = 'hirevoxa';
+      process.env.NODE_ENV = 'test';
+      await assert.rejects(
+        async () => {
+          await connectDB('mongodb://localhost:27017');
+        },
+        /Automated tests and test scripts are strictly prohibited/
+      );
+    } finally {
+      process.env.MONGODB_DB_NAME = originalDbName;
+      process.env.NODE_ENV = originalNodeEnv;
     }
   });
 });

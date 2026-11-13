@@ -9,6 +9,7 @@ import { getDbMode, isDemoModeAllowed } from '../config/db.js';
 import { Candidate } from '../models/Candidate.js';
 import { isValidEmail } from '../utils/securityUtils.js';
 import { sendWelcomeEmail } from '../services/emailService.js';
+import { ADMIN_ROLES, normalizeAdminRole } from '../config/permissions.js';
 
 export const normalizeEmail = (val) => (typeof val === 'string' ? val.trim().toLowerCase() : '');
 
@@ -225,29 +226,25 @@ export const login = async (req, res, next) => {
         return res.status(401).json({ success: false, error: 'Invalid email or password.' });
       }
 
-      // Serverless-safe persistent lockout protection for admin accounts
+      // Serverless-safe persistent lockout protection for admin accounts (P4)
+      // Uniform 401 response prevents account enumeration: unknown email, bad password, and locked accounts return identical output.
       if (user.role === 'admin' && user.lockoutUntil && user.lockoutUntil > new Date()) {
-        const remainingMinutes = Math.ceil((user.lockoutUntil.getTime() - Date.now()) / 60000);
-        return res.status(429).json({
-          success: false,
-          error: `Account temporarily locked due to excessive failed attempts. Please try again in ${remainingMinutes} minute(s).`
-        });
+        return res.status(401).json({ success: false, error: 'Invalid email or password.' });
       }
 
       const isMatch = await user.comparePassword(password);
       if (!isMatch) {
         if (user.role === 'admin') {
           user.failedLoginAttempts = (user.failedLoginAttempts || 0) + 1;
-          if (user.failedLoginAttempts >= 5) {
-            user.lockoutUntil = new Date(Date.now() + 15 * 60 * 1000); // 15-minute temporary lockout
+          // Progressive lockout: 5 attempts = 5 min, 10 attempts = 15 min, 15+ attempts = 60 min
+          if (user.failedLoginAttempts >= 15) {
+            user.lockoutUntil = new Date(Date.now() + 60 * 60 * 1000); // 60-minute lockout
+          } else if (user.failedLoginAttempts >= 10) {
+            user.lockoutUntil = new Date(Date.now() + 15 * 60 * 1000); // 15-minute lockout
+          } else if (user.failedLoginAttempts >= 5) {
+            user.lockoutUntil = new Date(Date.now() + 5 * 60 * 1000); // 5-minute initial lockout
           }
           await user.save();
-          if (user.failedLoginAttempts >= 5) {
-            return res.status(429).json({
-              success: false,
-              error: 'Account temporarily locked due to excessive failed attempts. Please try again in 15 minutes.'
-            });
-          }
         }
         return res.status(401).json({ success: false, error: 'Invalid email or password.' });
       }
@@ -287,9 +284,27 @@ export const login = async (req, res, next) => {
       if (!user) {
         return res.status(401).json({ success: false, error: 'Invalid email or password.' });
       }
+      // Progressive lockout check for in-memory admin accounts
+      if (user.role === 'admin' && user.lockoutUntil && user.lockoutUntil > new Date()) {
+        return res.status(401).json({ success: false, error: 'Invalid email or password.' });
+      }
       const isMatch = await bcrypt.compare(password, user.password);
       if (!isMatch) {
+        if (user.role === 'admin') {
+          user.failedLoginAttempts = (user.failedLoginAttempts || 0) + 1;
+          if (user.failedLoginAttempts >= 15) {
+            user.lockoutUntil = new Date(Date.now() + 60 * 60 * 1000);
+          } else if (user.failedLoginAttempts >= 10) {
+            user.lockoutUntil = new Date(Date.now() + 15 * 60 * 1000);
+          } else if (user.failedLoginAttempts >= 5) {
+            user.lockoutUntil = new Date(Date.now() + 5 * 60 * 1000);
+          }
+        }
         return res.status(401).json({ success: false, error: 'Invalid email or password.' });
+      }
+      if (user.role === 'admin' && (user.failedLoginAttempts > 0 || user.lockoutUntil)) {
+        user.failedLoginAttempts = 0;
+        user.lockoutUntil = null;
       }
       if (user.status === 'suspended') {
         const errorMsg = `Account suspended: ${user.suspendedReason || 'Please contact platform operations.'}`;
@@ -470,6 +485,16 @@ export const acceptInvitation = async (req, res, next) => {
       return res.status(400).json({
         success: false,
         error: 'This email is already associated with an existing client or candidate account.'
+      });
+    }
+
+    // Reject if invitation does not contain an explicit canonical admin role
+    const canonicalRoles = Object.values(ADMIN_ROLES);
+    const resolvedRole = normalizeAdminRole(invitation.role);
+    if (!invitation.role || !canonicalRoles.includes(resolvedRole)) {
+      return res.status(400).json({
+        success: false,
+        error: 'Invitation contains an invalid or unknown administrator role.'
       });
     }
 

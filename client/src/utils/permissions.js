@@ -25,7 +25,6 @@ export const PERMISSIONS = Object.freeze({
   VIEW_APPLICATIONS: 'view_applications',
   MANAGE_APPLICATIONS: 'manage_applications',
   VIEW_INTERVIEWS: 'view_interviews',
-  MONITOR_INTERVIEWS: 'monitor_interviews',
   VIEW_OPERATIONAL_ANALYTICS: 'view_operational_analytics',
   VIEW_EMAIL_MONITORING: 'view_email_monitoring',
   VIEW_AUDIT_LOGS: 'view_audit_logs',
@@ -34,7 +33,8 @@ export const PERMISSIONS = Object.freeze({
   VIEW_SUPPORT_TICKETS: 'view_support_tickets',
   HANDLE_SUPPORT_TICKETS: 'handle_support_tickets',
   EXPORT_REPORTS: 'export_reports',
-  VIEW_FINANCIALS: 'view_financials'
+  VIEW_FINANCIALS: 'view_financials',
+  MANAGE_FINANCIALS: 'manage_financials'
 });
 
 export const ROLE_PERMISSIONS = Object.freeze({
@@ -50,7 +50,6 @@ export const ROLE_PERMISSIONS = Object.freeze({
     PERMISSIONS.VIEW_APPLICATIONS,
     PERMISSIONS.MANAGE_APPLICATIONS,
     PERMISSIONS.VIEW_INTERVIEWS,
-    PERMISSIONS.MONITOR_INTERVIEWS,
     PERMISSIONS.VIEW_OPERATIONAL_ANALYTICS,
     PERMISSIONS.VIEW_EMAIL_MONITORING,
     PERMISSIONS.VIEW_AUDIT_LOGS,
@@ -64,9 +63,7 @@ export const ROLE_PERMISSIONS = Object.freeze({
   [ADMIN_ROLES.RECRUITER]: Object.freeze([
     PERMISSIONS.VIEW_CANDIDATES,
     PERMISSIONS.VIEW_INTERVIEWS,
-    PERMISSIONS.MONITOR_INTERVIEWS,
     PERMISSIONS.VIEW_JOBS,
-    PERMISSIONS.MANAGE_JOBS,
     PERMISSIONS.VIEW_APPLICATIONS,
     PERMISSIONS.MANAGE_APPLICATIONS,
     PERMISSIONS.VIEW_OPERATIONAL_ANALYTICS
