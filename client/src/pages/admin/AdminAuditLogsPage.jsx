@@ -13,6 +13,7 @@ export default function AdminAuditLogsPage() {
   const [error, setError] = useState('');
   const [actionFilter, setActionFilter] = useState('');
   const [targetTypeFilter, setTargetTypeFilter] = useState('');
+  const [outcomeFilter, setOutcomeFilter] = useState('');
   const [page, setPage] = useState(1);
   const [totalPages, setTotalPages] = useState(1);
   const [selectedLog, setSelectedLog] = useState(null);
@@ -24,6 +25,7 @@ export default function AdminAuditLogsPage() {
       const res = await api.getAdminAuditLogs({
         action: actionFilter || undefined,
         targetType: targetTypeFilter || undefined,
+        outcome: outcomeFilter || undefined,
         page,
         limit: 25
       });
@@ -42,7 +44,7 @@ export default function AdminAuditLogsPage() {
 
   useEffect(() => {
     fetchLogs();
-  }, [actionFilter, targetTypeFilter, page]);
+  }, [actionFilter, targetTypeFilter, outcomeFilter, page]);
 
   const actionBadgeColor = (action) => {
     if (action.includes('SUSPEND') || action.includes('REJECT')) return 'bg-rose-500/10 text-rose-400 border-rose-500/30';
@@ -101,8 +103,21 @@ export default function AdminAuditLogsPage() {
             <option value="COMPANY">COMPANY</option>
             <option value="JOB">JOB</option>
             <option value="SYSTEM">SYSTEM</option>
+            <option value="ApprovalRequest">APPROVAL REQUEST</option>
+            <option value="AdminInvitation">ADMIN INVITATION</option>
             <option value="SUPPORT_TICKET">SUPPORT_TICKET</option>
             <option value="REPORT">REPORT</option>
+          </select>
+
+          <select
+            value={outcomeFilter}
+            onChange={(e) => { setOutcomeFilter(e.target.value); setPage(1); }}
+            className="bg-[#1B1B1B] border border-[#303030] rounded-lg px-3 py-2 text-xs text-zinc-300 focus:outline-none focus:border-emerald-500"
+          >
+            <option value="">All Outcomes</option>
+            <option value="success">SUCCESS</option>
+            <option value="denied">DENIED (BLOCKED)</option>
+            <option value="failure">FAILURE</option>
           </select>
 
           <button
@@ -166,9 +181,19 @@ export default function AdminAuditLogsPage() {
                       <span className="text-zinc-500">[{l.targetType}]</span> {l.targetId ? l.targetId.slice(0, 16) : '—'}
                     </td>
                     <td className="py-3.5 px-4">
-                      <span className="px-2 py-0.5 rounded text-[10px] font-semibold bg-emerald-500/10 text-emerald-400 border border-emerald-500/30">
-                        {l.outcome || 'SUCCESS'}
-                      </span>
+                      {String(l.outcome).toLowerCase() === 'denied' ? (
+                        <span className="px-2 py-0.5 rounded text-[10px] font-semibold bg-amber-500/10 text-amber-400 border border-amber-500/30">
+                          DENIED
+                        </span>
+                      ) : String(l.outcome).toLowerCase() === 'failure' ? (
+                        <span className="px-2 py-0.5 rounded text-[10px] font-semibold bg-rose-500/10 text-rose-400 border border-rose-500/30">
+                          FAILURE
+                        </span>
+                      ) : (
+                        <span className="px-2 py-0.5 rounded text-[10px] font-semibold bg-emerald-500/10 text-emerald-400 border border-emerald-500/30">
+                          SUCCESS
+                        </span>
+                      )}
                     </td>
                     <td className="py-3.5 px-4 text-right">
                       <button
@@ -245,10 +270,50 @@ export default function AdminAuditLogsPage() {
                 <span className="text-zinc-400 font-mono text-[11px]">{new Date(selectedLog.createdAt).toISOString()}</span>
               </div>
 
+              <div className="flex justify-between">
+                <span className="text-zinc-500">Outcome Result:</span>
+                <span className={`font-mono font-semibold uppercase text-[11px] ${
+                  String(selectedLog.outcome).toLowerCase() === 'denied' ? 'text-amber-400' :
+                  String(selectedLog.outcome).toLowerCase() === 'failure' ? 'text-rose-400' : 'text-emerald-400'
+                }`}>
+                  {selectedLog.outcome || 'SUCCESS'}
+                </span>
+              </div>
+              {selectedLog.reason && (
+                <div className="p-2.5 bg-[#121212] border border-[#262626] rounded-lg">
+                  <span className="text-zinc-500 block text-[10px] uppercase font-mono mb-1">Reason / Context:</span>
+                  <span className="text-zinc-300 font-mono text-[11px]">{selectedLog.reason}</span>
+                </div>
+              )}
+              {selectedLog.approvalRequestId && (
+                <div className="p-2.5 bg-amber-500/5 border border-amber-500/20 rounded-lg">
+                  <span className="text-amber-400 block text-[10px] uppercase font-mono mb-1">Governance Approval Linked:</span>
+                  <span className="text-zinc-300 font-mono text-[11px]">Request ID: {selectedLog.approvalRequestId}</span>
+                  {selectedLog.approvingSuperAdmin && (
+                    <span className="text-zinc-400 block text-[10px]">Approving Super Admin: {selectedLog.approvingSuperAdmin}</span>
+                  )}
+                </div>
+              )}
+              {(selectedLog.previousValue || selectedLog.newValue) && (
+                <div className="grid grid-cols-2 gap-2 pt-1">
+                  <div>
+                    <span className="text-zinc-500 block mb-1 font-mono text-[10px] uppercase">Previous State:</span>
+                    <pre className="bg-[#101010] p-2.5 rounded-lg border border-[#262626] text-[10px] font-mono text-zinc-400 overflow-x-auto max-h-24">
+                      {JSON.stringify(selectedLog.previousValue || {}, null, 2)}
+                    </pre>
+                  </div>
+                  <div>
+                    <span className="text-zinc-500 block mb-1 font-mono text-[10px] uppercase">New State:</span>
+                    <pre className="bg-[#101010] p-2.5 rounded-lg border border-[#262626] text-[10px] font-mono text-emerald-400 overflow-x-auto max-h-24">
+                      {JSON.stringify(selectedLog.newValue || {}, null, 2)}
+                    </pre>
+                  </div>
+                </div>
+              )}
               <div className="pt-2">
                 <span className="text-zinc-500 block mb-1">Attached Metadata:</span>
                 <pre className="bg-[#101010] p-3 rounded-lg border border-[#262626] text-[11px] font-mono text-emerald-300/90 overflow-x-auto">
-                  {JSON.stringify(selectedLog.metadata || {}, null, 2)}
+                  {JSON.stringify(selectedLog.metadata || selectedLog.details || {}, null, 2)}
                 </pre>
               </div>
             </div>

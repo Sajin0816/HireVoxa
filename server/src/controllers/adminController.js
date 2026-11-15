@@ -10,7 +10,9 @@ import { AuditLog } from '../models/AuditLog.js';
 import { SupportTicket } from '../models/SupportTicket.js';
 import { AdminSetting } from '../models/AdminSetting.js';
 import { AdminInvitation } from '../models/AdminInvitation.js';
+import { ApprovalRequest } from '../models/ApprovalRequest.js';
 import { inMemoryStore } from '../services/inMemoryStore.js';
+import { notifySuperAdmin } from '../services/adminGovernanceService.js';
 import { safeRegex } from '../utils/securityUtils.js';
 import {
   ADMIN_ROLES,
@@ -25,42 +27,55 @@ import { resolveFrontendBaseUrl, isEmailConfigured } from '../config/email.js';
 import { sendAdminInvitationEmail } from '../services/emailService.js';
 
 // Helper to record audit logs in append-only manner
-export async function recordAudit(req, { action, targetType, targetId, outcome = 'SUCCESS', metadata = {} }) {
+export async function recordAudit(req, {
+  action,
+  targetType,
+  targetId,
+  outcome = 'SUCCESS',
+  reason = '',
+  previousValue = null,
+  newValue = null,
+  approvalRequestId = '',
+  approvingSuperAdmin = '',
+  metadata = {}
+}) {
   try {
-    const actorId = req.user ? (req.user._id || req.user.id) : 'system';
-    const actorEmail = req.user ? req.user.email : 'system@hirevoxa.internal';
-    const actorRole = req.user ? (req.user.adminRole || req.user.role) : 'system';
-    const ipAddress = req.ip || req.connection?.remoteAddress || '127.0.0.1';
-    const userAgent = req.headers ? (req.headers['user-agent'] || '') : '';
+    const actorId = req?.user ? (req.user._id || req.user.id) : 'system';
+    const actorEmail = req?.user ? req.user.email : 'system@gitnexus.internal';
+    const actorRole = req?.user ? (req.user.adminRole || req.user.role) : 'system';
+    const ipAddress = req?.ip || req?.connection?.remoteAddress || '127.0.0.1';
+    const userAgent = req?.headers ? (req.headers['user-agent'] || '') : '';
+
+    const cleanMeta = { ...metadata };
+    delete cleanMeta.password;
+    delete cleanMeta.token;
+    delete cleanMeta.tokenHash;
+
+    const payload = {
+      actorId: String(actorId),
+      actorEmail: String(actorEmail),
+      actorRole: String(actorRole),
+      action: String(action),
+      targetType: String(targetType || 'System'),
+      targetId: String(targetId || ''),
+      outcome: String(outcome).toLowerCase(),
+      reason: String(reason || ''),
+      previousValue: previousValue ? JSON.parse(JSON.stringify(previousValue)) : null,
+      newValue: newValue ? JSON.parse(JSON.stringify(newValue)) : null,
+      approvalRequestId: String(approvalRequestId || ''),
+      approvingSuperAdmin: String(approvingSuperAdmin || ''),
+      details: cleanMeta,
+      metadata: cleanMeta,
+      ipAddress,
+      userAgent
+    };
 
     const mode = getDbMode();
     if (mode === 'in-memory-demo') {
-      return await inMemoryStore.createAuditLog({
-        actorId,
-        actorEmail,
-        actorRole,
-        action,
-        targetType,
-        targetId,
-        outcome,
-        metadata,
-        ipAddress,
-        userAgent
-      });
+      return await inMemoryStore.createAuditLog(payload);
     }
 
-    return await AuditLog.create({
-      actorId,
-      actorEmail,
-      actorRole,
-      action,
-      targetType,
-      targetId,
-      outcome,
-      metadata,
-      ipAddress,
-      userAgent
-    });
+    return await AuditLog.create(payload);
   } catch (err) {
     console.error('Failed to record audit log:', err.message);
     return null;
@@ -712,13 +727,13 @@ export async function getAdminApplications(req, res, next) {
 // 6. Append-Only Audit Logs Viewer
 export async function getAdminAuditLogs(req, res, next) {
   try {
-    const { action, actorId, targetType, targetId } = req.query;
+    const { action, actorId, targetType, targetId, outcome } = req.query;
     const page = Math.max(1, Number.parseInt(req.query.page || '1', 10) || 1);
     const limit = Math.min(100, Math.max(1, Number.parseInt(req.query.limit || '50', 10) || 50));
     const mode = getDbMode();
 
     if (mode === 'in-memory-demo') {
-      const result = await inMemoryStore.findAuditLogs({ action, actorId, targetType, targetId, page, limit });
+      const result = await inMemoryStore.findAuditLogs({ action, actorId, targetType, targetId, outcome, page, limit });
       return res.json({ success: true, mode, ...result });
     }
 
@@ -727,6 +742,7 @@ export async function getAdminAuditLogs(req, res, next) {
     if (actorId) query.actorId = actorId;
     if (targetType) query.targetType = targetType;
     if (targetId) query.targetId = targetId;
+    if (outcome) query.outcome = String(outcome).toLowerCase();
 
     const total = await AuditLog.countDocuments(query);
     const logs = await AuditLog.find(query)
@@ -2140,6 +2156,329 @@ export async function getEmailMonitoring(req, res, next) {
       success: true,
       mode,
       monitoring: summary
+    });
+  } catch (error) {
+    next(error);
+  }
+}
+
+// ==========================================
+// 17. Super Admin Approval Center & Governance
+// ==========================================
+
+/**
+ * Submit an approval request for an action requiring higher privileges.
+ */
+export async function createApprovalRequest(req, res, next) {
+  try {
+    const { action, permission, targetType, targetId, payload, reason } = req.body;
+    const requesterId = req.user?._id || req.user?.id;
+    const requesterEmail = req.user?.email;
+    const requesterName = req.user?.name || 'Administrator';
+    const requesterRole = normalizeAdminRole(req.user?.adminRole);
+
+    if (!action || typeof action !== 'string' || !action.trim()) {
+      return res.status(400).json({ success: false, message: 'Action name is required.' });
+    }
+    if (!reason || typeof reason !== 'string' || !reason.trim()) {
+      return res.status(400).json({ success: false, message: 'Reason for requesting approval is required.' });
+    }
+
+    const mode = getDbMode();
+    const reqData = {
+      requesterId,
+      requesterEmail,
+      requesterName,
+      requesterRole,
+      action: action.trim(),
+      permission: permission || 'privileged_action',
+      targetType: targetType || 'System',
+      targetId: targetId || '',
+      payload: payload || {},
+      reason: reason.trim(),
+      status: 'pending',
+      expiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000)
+    };
+
+    let approval = null;
+    if (mode === 'in-memory-demo') {
+      approval = await inMemoryStore.createApprovalRequest(reqData);
+    } else {
+      approval = await ApprovalRequest.create(reqData);
+    }
+
+    // Notify Super Admin (Owner)
+    await notifySuperAdmin({
+      type: 'APPROVAL_REQUEST_SUBMITTED',
+      title: 'New Privileged Action Approval Request',
+      message: `${requesterName} (${requesterRole}) requested approval for ${action}: ${reason}`,
+      link: '/admin/approvals'
+    });
+
+    await recordAudit(req, {
+      action: 'APPROVAL_REQUEST_SUBMITTED',
+      targetType: 'ApprovalRequest',
+      targetId: String(approval._id || approval.id),
+      outcome: 'SUCCESS',
+      reason: reason.trim(),
+      metadata: {
+        action,
+        permission,
+        targetType,
+        targetId
+      }
+    });
+
+    res.status(201).json({
+      success: true,
+      message: 'Approval request submitted to Super Admin.',
+      approvalRequest: approval
+    });
+  } catch (error) {
+    next(error);
+  }
+}
+
+/**
+ * List approval requests.
+ * Super Admin sees all requests with optional status filter.
+ * Ordinary admins see only requests they submitted.
+ */
+export async function listApprovalRequests(req, res, next) {
+  try {
+    const { status } = req.query;
+    const actorRole = normalizeAdminRole(req.user?.adminRole);
+    const isSuperAdmin = actorRole === ADMIN_ROLES.SUPER_ADMIN;
+    const mode = getDbMode();
+
+    let requests = [];
+    if (mode === 'in-memory-demo') {
+      const filter = {};
+      if (status) filter.status = status;
+      if (!isSuperAdmin) filter.requesterId = req.user.id;
+      requests = await inMemoryStore.findApprovalRequests(filter);
+    } else {
+      const query = {};
+      if (status) query.status = status;
+      if (!isSuperAdmin) query.requesterId = req.user._id || req.user.id;
+      requests = await ApprovalRequest.find(query)
+        .populate('requesterId', 'name email adminRole')
+        .populate('decidedBy', 'name email adminRole')
+        .sort({ createdAt: -1 })
+        .lean();
+    }
+
+    res.json({
+      success: true,
+      total: requests.length,
+      approvalRequests: requests
+    });
+  } catch (error) {
+    next(error);
+  }
+}
+
+/**
+ * Get details of a single approval request.
+ */
+export async function getApprovalRequestById(req, res, next) {
+  try {
+    const { id } = req.params;
+    const actorRole = normalizeAdminRole(req.user?.adminRole);
+    const isSuperAdmin = actorRole === ADMIN_ROLES.SUPER_ADMIN;
+    const mode = getDbMode();
+
+    let approval = null;
+    if (mode === 'in-memory-demo') {
+      approval = await inMemoryStore.findApprovalRequestById(id);
+    } else {
+      approval = await ApprovalRequest.findById(id)
+        .populate('requesterId', 'name email adminRole')
+        .populate('decidedBy', 'name email adminRole')
+        .lean();
+    }
+
+    if (!approval) {
+      return res.status(404).json({ success: false, message: 'Approval request not found.' });
+    }
+
+    const requesterId = String(approval.requesterId?._id || approval.requesterId);
+    const userId = String(req.user._id || req.user.id);
+    if (!isSuperAdmin && requesterId !== userId) {
+      return res.status(403).json({ success: false, message: 'Access denied: not authorized to view this request.' });
+    }
+
+    res.json({
+      success: true,
+      approvalRequest: approval
+    });
+  } catch (error) {
+    next(error);
+  }
+}
+
+/**
+ * Super Admin decides (approves or rejects) an approval request.
+ * Strictly Super Admin only.
+ * Self-approval is strictly forbidden.
+ */
+export async function decideApprovalRequest(req, res, next) {
+  try {
+    const { id } = req.params;
+    const { decision, notes } = req.body;
+    const actorRole = normalizeAdminRole(req.user?.adminRole);
+
+    if (actorRole !== ADMIN_ROLES.SUPER_ADMIN) {
+      return res.status(403).json({
+        success: false,
+        message: 'Only the platform Super Admin can approve or reject approval requests.'
+      });
+    }
+
+    if (!['approved', 'rejected'].includes(decision)) {
+      return res.status(400).json({
+        success: false,
+        message: "Decision must be either 'approved' or 'rejected'."
+      });
+    }
+
+    const mode = getDbMode();
+    let approval = null;
+
+    if (mode === 'in-memory-demo') {
+      approval = await inMemoryStore.findApprovalRequestById(id);
+    } else {
+      approval = await ApprovalRequest.findById(id);
+    }
+
+    if (!approval) {
+      return res.status(404).json({ success: false, message: 'Approval request not found.' });
+    }
+
+    if (approval.status !== 'pending') {
+      return res.status(400).json({
+        success: false,
+        message: `Approval request is already ${approval.status}. Only pending requests can be decided.`
+      });
+    }
+
+    // Protection: Employees cannot approve their own requests
+    const requesterId = String(approval.requesterId?._id || approval.requesterId);
+    const deciderId = String(req.user._id || req.user.id);
+    if (requesterId === deciderId) {
+      return res.status(403).json({
+        success: false,
+        message: 'Administrators cannot approve their own requests.'
+      });
+    }
+
+    const decisionAt = new Date();
+    const updateData = {
+      status: decision,
+      decidedBy: deciderId,
+      deciderEmail: req.user.email,
+      decisionAt,
+      decisionNotes: notes || ''
+    };
+
+    if (mode === 'in-memory-demo') {
+      approval = await inMemoryStore.updateApprovalRequest(id, updateData);
+    } else {
+      approval = await ApprovalRequest.findByIdAndUpdate(id, { $set: updateData }, { new: true });
+    }
+
+    // Record audit event with outcome: 'success' for approved, 'denied' for rejected
+    await recordAudit(req, {
+      action: decision === 'approved' ? 'APPROVAL_REQUEST_APPROVED' : 'APPROVAL_REQUEST_REJECTED',
+      targetType: 'ApprovalRequest',
+      targetId: String(approval._id || approval.id),
+      outcome: decision === 'approved' ? 'SUCCESS' : 'denied',
+      reason: notes || `Super Admin ${decision} the request`,
+      previousValue: { status: 'pending' },
+      newValue: { status: decision, notes },
+      approvalRequestId: String(approval._id || approval.id),
+      approvingSuperAdmin: req.user.email,
+      metadata: {
+        action: approval.action,
+        permission: approval.permission,
+        requesterEmail: approval.requesterEmail,
+        decision
+      }
+    });
+
+    res.json({
+      success: true,
+      message: `Approval request successfully ${decision}.`,
+      approvalRequest: approval
+    });
+  } catch (error) {
+    next(error);
+  }
+}
+
+/**
+ * Super Admin Activity Dashboard & Real-Time Monitoring.
+ * Strictly Super Admin only.
+ * Provides live metrics on all admin activity, pending requests, denied actions, and suspensions.
+ */
+export async function getSuperAdminActivityDashboard(req, res, next) {
+  try {
+    const actorRole = normalizeAdminRole(req.user?.adminRole);
+    if (actorRole !== ADMIN_ROLES.SUPER_ADMIN) {
+      return res.status(403).json({
+        success: false,
+        message: 'Access denied: Super Admin Activity Dashboard is restricted to the platform owner.'
+      });
+    }
+
+    const { adminId, outcome, action, limit = 50 } = req.query;
+    const mode = getDbMode();
+
+    let logs = [];
+    let pendingApprovalsCount = 0;
+    let approvedCount = 0;
+    let rejectedCount = 0;
+    let deniedAttemptsCount = 0;
+    let suspendedAdmins = [];
+    let pendingInvitations = [];
+
+    if (mode === 'in-memory-demo') {
+      logs = inMemoryStore.auditLogs || [];
+      const approvals = inMemoryStore.approvalRequests || [];
+      pendingApprovalsCount = approvals.filter((a) => a.status === 'pending').length;
+      approvedCount = approvals.filter((a) => a.status === 'approved').length;
+      rejectedCount = approvals.filter((a) => a.status === 'rejected').length;
+      deniedAttemptsCount = logs.filter((l) => String(l.outcome).toLowerCase() === 'denied').length;
+      suspendedAdmins = (inMemoryStore.users || []).filter((u) => u.role === 'admin' && u.status === 'suspended');
+      pendingInvitations = (inMemoryStore.invitations || []).filter((i) => i.status === 'pending');
+    } else {
+      const query = {};
+      if (adminId) query.actorId = adminId;
+      if (outcome) query.outcome = outcome.toLowerCase();
+      if (action) query.action = action;
+
+      logs = await AuditLog.find(query).sort({ timestamp: -1 }).limit(parseInt(limit, 10)).lean();
+      pendingApprovalsCount = await ApprovalRequest.countDocuments({ status: 'pending' });
+      approvedCount = await ApprovalRequest.countDocuments({ status: 'approved' });
+      rejectedCount = await ApprovalRequest.countDocuments({ status: 'rejected' });
+      deniedAttemptsCount = await AuditLog.countDocuments({ outcome: 'denied' });
+      suspendedAdmins = await User.find({ role: 'admin', status: 'suspended' }).select('name email adminRole updatedAt').lean();
+      pendingInvitations = await AdminInvitation.find({ status: 'pending' }).select('email role expiresAt createdAt').lean();
+    }
+
+    res.json({
+      success: true,
+      governanceOverview: {
+        pendingApprovalsCount,
+        approvedCount,
+        rejectedCount,
+        deniedAttemptsCount,
+        totalSuspendedAdmins: suspendedAdmins.length,
+        totalPendingInvitations: pendingInvitations.length
+      },
+      suspendedAdmins,
+      pendingInvitations,
+      recentActivity: logs
     });
   } catch (error) {
     next(error);

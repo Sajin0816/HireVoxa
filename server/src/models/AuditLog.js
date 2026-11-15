@@ -13,15 +13,18 @@ const auditLogSchema = new mongoose.Schema(
     targetType: {
       type: String,
       required: true,
-      enum: ['User', 'Company', 'Job', 'Application', 'Interview', 'Setting', 'Support', 'System'],
       index: true
     },
     targetId: { type: String, default: '', index: true },
     outcome: {
       type: String,
-      enum: ['success', 'failure'],
+      enum: ['success', 'failure', 'denied'],
       default: 'success'
     },
+    previousValue: { type: mongoose.Schema.Types.Mixed, default: null },
+    newValue: { type: mongoose.Schema.Types.Mixed, default: null },
+    approvalRequestId: { type: String, default: '', index: true },
+    approvingSuperAdmin: { type: String, default: '' },
     reason: { type: String, default: '' },
     details: { type: mongoose.Schema.Types.Mixed, default: {} },
     ipAddress: { type: String, default: '' },

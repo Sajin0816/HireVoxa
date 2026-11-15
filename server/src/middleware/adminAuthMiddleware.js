@@ -92,7 +92,7 @@ export const requireAdmin = async (req, res, next) => {
  * Supports single or multiple required permissions (grants access if user holds ANY of the listed permissions).
  */
 export const requirePermission = (...requiredPermissions) => {
-  return (req, res, next) => {
+  return async (req, res, next) => {
     if (!req.user || req.user.role !== 'admin') {
       const error = 'Access denied: platform administration privileges required.';
       return res.status(403).json({ success: false, error, message: error });
@@ -105,15 +105,69 @@ export const requirePermission = (...requiredPermissions) => {
 
     const currentAdminRole = req.user.adminRole;
     const hasAny = requiredPermissions.some((p) => hasPermission(currentAdminRole, p));
-    if (!hasAny) {
-      let error = `Access denied: action requires ${requiredPermissions.map((p) => `'${p}'`).join(' or ')} administrative permission.`;
-      if (currentAdminRole === ADMIN_ROLES.ANALYST) {
-        error = `Access denied: Read-only Analysts cannot perform write/mutation operations. Requires ${requiredPermissions.map((p) => `'${p}'`).join(' or ')} permission.`;
-      }
-      return res.status(403).json({ success: false, error, message: error });
+    if (hasAny) {
+      return next();
     }
 
-    next();
+    // Check if an approved ApprovalRequest override was supplied
+    const approvalId = req.headers['x-approval-request-id'] || req.body?.approvalRequestId || req.query?.approvalRequestId;
+    if (approvalId) {
+      try {
+        const { validateApprovalForExecution } = await import('../services/adminGovernanceService.js');
+        const validation = await validateApprovalForExecution({
+          approvalRequestId: approvalId,
+          user: req.user,
+          action: req.body?.action || req.method,
+          targetType: req.body?.targetType,
+          targetId: req.params?.id || req.body?.targetId
+        });
+        if (validation.valid) {
+          req.approvalRequest = validation.approval;
+          return next();
+        }
+      } catch (err) {
+        console.error('[Approval Override Error]', err.message);
+      }
+    }
+
+    let error = `Access denied: action requires ${requiredPermissions.map((p) => `'${p}'`).join(' or ')} administrative permission. Super Admin approval is required.`;
+    if (currentAdminRole === ADMIN_ROLES.ANALYST) {
+      error = `Access denied: Read-only Analysts cannot perform write/mutation operations. Requires ${requiredPermissions.map((p) => `'${p}'`).join(' or ')} permission. Super Admin approval is required.`;
+    }
+
+    // Log unauthorized access attempt in append-only audit trail
+    logAdminAction({
+      req,
+      action: 'UNAUTHORIZED_ACCESS_ATTEMPT',
+      targetType: 'System',
+      targetId: req.params?.id || '',
+      outcome: 'denied',
+      reason: error,
+      details: {
+        requiredPermissions,
+        path: req.originalUrl || req.path,
+        method: req.method
+      }
+    });
+
+    // Asynchronously notify Super Admin
+    import('../services/adminGovernanceService.js').then(({ notifySuperAdmin }) => {
+      notifySuperAdmin({
+        type: 'UNAUTHORIZED_ACCESS_ATTEMPT',
+        title: 'Unauthorized Action Blocked',
+        message: `${req.user.name || req.user.email} (${currentAdminRole}) attempted action requiring ${requiredPermissions.join(', ')} on ${req.method} ${req.path}`,
+        link: '/admin/audit-logs'
+      }).catch(() => {});
+    }).catch(() => {});
+
+    return res.status(403).json({
+      success: false,
+      error,
+      message: error,
+      requiresApproval: true,
+      requiredPermissions,
+      canRequestApproval: true
+    });
   };
 };
 
@@ -168,17 +222,22 @@ export const logAdminAction = async ({
   targetId = '',
   outcome = 'success',
   reason = '',
+  previousValue = null,
+  newValue = null,
+  approvalRequestId = '',
+  approvingSuperAdmin = '',
   details = {}
 }) => {
   try {
-    const actorId = req?.user?.id || 'system';
-    const actorEmail = req?.user?.email || 'system@hirevoxa.internal';
+    const actorId = req?.user?.id || req?.user?._id || 'system';
+    const actorEmail = req?.user?.email || 'system@gitnexus.internal';
     const actorRole = req?.user?.adminRole || req?.user?.role || 'system';
 
     // Deep sanitize details object: remove passwords, tokens, cookies
     const cleanDetails = { ...details };
     delete cleanDetails.password;
     delete cleanDetails.token;
+    delete cleanDetails.tokenHash;
     delete cleanDetails.authorization;
     delete cleanDetails.cookie;
 
@@ -187,10 +246,14 @@ export const logAdminAction = async ({
       actorEmail: String(actorEmail),
       actorRole: String(actorRole),
       action: String(action),
-      targetType: String(targetType),
-      targetId: String(targetId),
+      targetType: String(targetType || 'System'),
+      targetId: String(targetId || ''),
       outcome: String(outcome),
       reason: String(reason || ''),
+      previousValue: previousValue ? JSON.parse(JSON.stringify(previousValue)) : null,
+      newValue: newValue ? JSON.parse(JSON.stringify(newValue)) : null,
+      approvalRequestId: String(approvalRequestId || ''),
+      approvingSuperAdmin: String(approvingSuperAdmin || ''),
       details: cleanDetails,
       ipAddress: req?.ip || req?.socket?.remoteAddress || '127.0.0.1',
       userAgent: req?.headers?.['user-agent'] || 'internal',

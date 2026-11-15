@@ -39,7 +39,12 @@ import {
   getAdminCandidateById,
   getAdminInterviews,
   getAdminInterviewById,
-  getEmailMonitoring
+  getEmailMonitoring,
+  createApprovalRequest,
+  listApprovalRequests,
+  getApprovalRequestById,
+  decideApprovalRequest,
+  getSuperAdminActivityDashboard
 } from '../controllers/adminController.js';
 
 const router = express.Router();
@@ -58,6 +63,13 @@ router.post('/team/invitations/:id/resend', requirePermission(PERMISSIONS.INVITE
 router.delete('/team/invitations/:id', requirePermission(PERMISSIONS.REVOKE_ADMIN), revokeTeamInvitation);
 router.patch('/team/:id/role', requirePermission(PERMISSIONS.CHANGE_ADMIN_ROLES), updateTeamMemberRole);
 router.patch('/team/:id/status', requirePermission(PERMISSIONS.REVOKE_ADMIN), updateTeamMemberStatus);
+
+// Super Admin Approval Center & Governance Workflow (CRITICAL GOVERNANCE MODULE)
+router.post('/approval-requests', createApprovalRequest);
+router.get('/approval-requests', listApprovalRequests);
+router.get('/approval-requests/:id', getApprovalRequestById);
+router.patch('/approval-requests/:id/decide', requirePermission(PERMISSIONS.MANAGE_TEAM), decideApprovalRequest);
+router.get('/governance/activity', requirePermission(PERMISSIONS.MANAGE_TEAM), getSuperAdminActivityDashboard);
 
 // Generic User Management (Platform users: employers & candidates)
 router.get('/users', getAdminUsers);

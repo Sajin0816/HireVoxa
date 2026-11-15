@@ -369,6 +369,7 @@ class InMemoryStore {
     this.resumeFiles = new Map();
     this.notifications = [];
     this.invitations = [];
+    this.approvalRequests = [];
   }
 
   reset() {
@@ -426,6 +427,7 @@ class InMemoryStore {
     this.resumeFiles = new Map();
     this.notifications = [];
     this.invitations = [];
+    this.approvalRequests = [];
   }
 
   get users() {
@@ -1273,6 +1275,10 @@ class InMemoryStore {
       targetId: logData.targetId,
       outcome: logData.outcome || 'SUCCESS',
       reason: logData.reason || '',
+      previousValue: logData.previousValue || null,
+      newValue: logData.newValue || null,
+      approvalRequestId: logData.approvalRequestId || '',
+      approvingSuperAdmin: logData.approvingSuperAdmin || '',
       details: logData.details || logData.metadata || {},
       metadata: logData.metadata || logData.details || {},
       ipAddress: logData.ipAddress || '127.0.0.1',
@@ -1281,6 +1287,58 @@ class InMemoryStore {
     };
     this.auditLogs.unshift(log);
     return log;
+  }
+
+  async createApprovalRequest(data) {
+    const req = {
+      _id: `appr-${randomUUID()}`,
+      requesterId: data.requesterId,
+      requesterEmail: data.requesterEmail,
+      requesterName: data.requesterName,
+      requesterRole: data.requesterRole,
+      action: data.action,
+      permission: data.permission,
+      targetType: data.targetType,
+      targetId: data.targetId || '',
+      payload: data.payload || {},
+      reason: data.reason,
+      status: data.status || 'pending',
+      decidedBy: null,
+      deciderEmail: '',
+      decisionAt: null,
+      decisionNotes: '',
+      executedAt: null,
+      expiresAt: data.expiresAt || new Date(Date.now() + 24 * 60 * 60 * 1000),
+      createdAt: new Date(),
+      updatedAt: new Date()
+    };
+    if (!this.approvalRequests) this.approvalRequests = [];
+    this.approvalRequests.unshift(req);
+    return req;
+  }
+
+  async findApprovalRequests(filter = {}) {
+    if (!this.approvalRequests) this.approvalRequests = [];
+    let list = [...this.approvalRequests];
+    if (filter.status) {
+      list = list.filter(r => r.status === filter.status);
+    }
+    if (filter.requesterId) {
+      list = list.filter(r => String(r.requesterId) === String(filter.requesterId));
+    }
+    return list;
+  }
+
+  async findApprovalRequestById(id) {
+    if (!this.approvalRequests) this.approvalRequests = [];
+    return this.approvalRequests.find(r => String(r._id) === String(id) || String(r.id) === String(id)) || null;
+  }
+
+  async updateApprovalRequest(id, update = {}) {
+    const req = await this.findApprovalRequestById(id);
+    if (!req) return null;
+    Object.assign(req, update, { updatedAt: new Date() });
+    return req;
   }
 
   async findAuditLogs(filter = {}) {
@@ -1296,6 +1354,9 @@ class InMemoryStore {
     }
     if (filter.targetId) {
       list = list.filter(l => l.targetId === filter.targetId);
+    }
+    if (filter.outcome) {
+      list = list.filter(l => String(l.outcome).toLowerCase() === String(filter.outcome).toLowerCase());
     }
     const total = list.length;
     const page = parseInt(filter.page, 10) || 1;

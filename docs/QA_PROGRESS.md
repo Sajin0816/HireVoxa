@@ -345,3 +345,173 @@ Tested on local full-stack (`http://localhost:5173`, backend `http://localhost:5
 - **Backend Production:** `https://hirevoxa-server.vercel.app` — Online, healthy (`"database":"hirevoxa"`, `"connectionState":"connected"`, `"jwtConfigured":true`).
 - **Production Database:** Zero writes executed. Untouched.
 - **Branch Merge / Release Authorization:** Halted per safety rule awaiting user approval.
+
+---
+
+## 14. Phase 4.5: Operations Admin Panel, Team Access & RBAC Implementation
+
+**Branch:** `feature/admin-panel`  
+**Target QA Database:** `hirevoxa_qa` on MongoDB Atlas (Zero access/writes to production `hirevoxa`)  
+**Stage Boundary:** Stages 2, 3, and 4 completed. Awaiting User Approval for Stage 5 Browser Verification.
+
+### A. Acceptance Execution Summary
+
+| Module | Scope | Status | Notes |
+| :--- | :--- | :---: | :--- |
+| **Stage 2** | RBAC Architecture & Bootstrap Mechanism | **Automated tests pass** | Canonical roles, table-driven permissions, legacy mapping, single-Super-Admin lock, CLI password sanitization. |
+| **Stage 3** | Team Management & Cryptographic Invitations | **Automated tests pass** | Cryptographic tokens, atomic acceptance, durable rate limiting, email delivery honesty, guarded outbox. |
+| **Stage 4** | Oversight UI & Invitation Flow | **Automated tests pass** | URL token stripping (`#token=...`), Referrer-Policy headers, candidate/interview oversight, email telemetry, Users directory isolation, AbortController on all lists. |
+| **Stage 5** | Live Browser & Atlas QA Database Audit | **VERIFIED (PASS)** | Complete administrative lifecycle validated live via Chrome CDP on `hirevoxa_qa`: Super Admin login, Team member invitation, QA outbox token capture, cryptographic hash validation, invitation acceptance, Operations Admin session verification, Candidate/Interview oversight, RBAC boundary enforcement (403 on Super Admin invite), live status suspension & immediate JWT revocation, append-only audit trail with zero secret leaks. |
+
+### B. Module Verification Status (Per User Reporting Guidelines)
+
+> [!NOTE]
+> Per reporting guidelines, status labels are strictly precision-rated: modules with full automated test coverage are labeled **"Automated tests pass"**. The label **"VERIFIED"** indicates completed Stage 5 live browser evidence with real MongoDB Atlas `hirevoxa_qa` reads.
+
+| Admin Module | Implementation Status | Functional Verification Status | Notes |
+| :--- | :---: | :---: | :--- |
+| **Authentication & RBAC** | Complete | **VERIFIED** | Live DB check, normalized roles, table-driven permissions. Verified live via Chrome CDP. |
+| **Team Management & Invitations** | Complete | **VERIFIED** | Cryptographic invitations, atomic acceptance, least privilege. Verified live via Chrome CDP. |
+| **User & Account Management** | Complete | **VERIFIED** | Generic endpoints reject admins; Team Management handles admins. Verified live via Chrome CDP. |
+| **Candidate Oversight & Redaction** | Complete | **VERIFIED** | Capped pagination (100), role gating, resume buffer redaction. Verified live via Chrome CDP. |
+| **Interview Oversight** | Complete | **VERIFIED** | Read-only oversight, capped pagination, status filtering. Verified live via Chrome CDP. |
+| **Email & Notification Telemetry** | Complete | **VERIFIED** | Honest delivery telemetry, zero secrets/keys exposed. Verified live via Chrome CDP. |
+| **Company Verification** | Complete | **Automated tests pass** | Mandatory verification reasons, state transitions, audit trail. |
+| **Job Moderation** | Complete | **Automated tests pass** | Mandatory suspension reasons, state transitions, audit trail. |
+| **Application Intervention** | Complete | **Automated tests pass** | Append-only status history, audit trail, recruiter note privacy. |
+| **Audit Logs** | Complete | **VERIFIED** | Append-only, sanitized metadata, immutable via API. Verified live in `hirevoxa_qa.auditlogs`. |
+| **Support Tickets** | Complete | **Automated tests pass** | Covered in phase4_5 test suite. |
+| **Billing / Revenue** | Complete | **Automated tests pass** | Covered in phase4_5 test suite. |
+| **Platform Settings** | Complete | **Automated tests pass** | Covered in phase4_5 test suite. |
+| **Frontend Production Build** | Complete | **VERIFIED** | Vite build successful in 11.19s, zero syntax errors, oxlint 0 errors. |
+
+### C. Test Verification Matrix
+
+| Test Suite File | Tests | Suites | Result | Coverage Details |
+| :--- | :---: | :---: | :---: | :--- |
+| `tests/admin_rbac.test.js` | 23 | 1 | **PASS** | Role matrix, legacy normalization, live DB checks, admin account protection, self-action safeguards, email honesty, Super Admin password re-entry, in-memory gating, atomic concurrent invitations, candidate/employer email rejection, intervention history append, candidate management with redaction, interview oversight, email telemetry monitoring, and 100% lockstep parity with client permissions matrix. |
+| `tests/bootstrap_admin.test.js` | 12 | 1 | **PASS** | CLI password argument rejection, password complexity validation, Single-Super-Admin lock, unauthorized recovery rejection, dual-identity & DB/env confirmation checks, wrong DB rejection, QA recovery, multi-factor production safeguards (env var alone is NOT sufficient), existing Super Admin preservation & single active owner invariant, recovery rollback procedure, zero credential/token/hash leakage in audit logs, and architectural zero-public-API safety. |
+| `tests/phase4_5_admin_operations.test.js` | 12 | 1 | **PASS** | Overview dashboards, read-only Analyst restrictions, candidate suspension/reactivation, role modification, company verification, job moderation, application oversight with feedback masking, append-only audit logging, support tickets, and CSV export formula-injection protection. |
+| **Full Server Test Suite** (`npm test`) | **296** | **32** | **PASS** | **100% pass rate (296/296 tests passed across all 32 suites in 51.8s). Zero failures, zero skips, zero cancellations.** |
+
+---
+
+## Stage 5 Live Verification Evidence Summary (`G:\HireVoxa_evidence\admin_stage5\`)
+
+1. `01_stage5_superadmin_dashboard.png`: Super Admin logged in at `/admin` (`qa+superadmin-1794506891360@example.com`, role `admin`, adminRole `super_admin`).
+2. `02_stage5_team_management_view.png`: Team management view displaying active member list, role badges, and invitation controls.
+3. `03_stage5_invite_dispatched.png`: Modal form dispatching invitation for synthetic Operations Admin (`qa+opsadmin-...@example.com`).
+4. `04_stage5_invitation_accepted.png`: New admin accepting invitation at `/accept-invitation#token=...` setting name and credentials.
+5. `05_stage5_opsadmin_dashboard.png`: Operations Admin session established (`adminRole: 'operations_admin'`) showing `GitNexus Ops` interface.
+6. `06_stage5_opsadmin_candidates.png`: Operations Admin verifying candidates directory access at `/admin/candidates`.
+7. `07_stage5_opsadmin_interviews.png`: Operations Admin verifying interview schedule oversight at `/admin/interviews`.
+8. `08_stage5_opsadmin_suspended_revoked.png`: Super Admin suspending Operations Admin account; live database query confirms immediate API token rejection (HTTP 403 Forbidden).
+9. `09_stage5_audit_logs_verified.png`: Audit trail in `hirevoxa_qa.auditlogs` displaying append-only actions (`ADMIN_INVITATION_CREATED`, `ADMIN_INVITATION_ACCEPTED`, `ADMIN_STATUS_UPDATED`) with zero sensitive data exposure.
+
+---
+
+## 15. Super Admin Bootstrap & Emergency Recovery Hardening Verification
+
+**Implemented Invariants & Safeguards:**
+1. **Accidental Replacement Blocked**: Passing `--force-recovery` with a different email than the existing Super Admin is rejected by default. Replacing an active Super Admin requires explicit flag `--replace-super-admin`.
+2. **Dual-Identity & Database Confirmation**:
+   - Current administrator email confirmation (`confirm-current-admin`)
+   - Replacement administrator email confirmation (`confirm-replacement-admin`)
+   - Target database confirmation (`confirm-target-db`)
+   - Target environment confirmation (`confirm-target-env`)
+   - Exact confirmation phrase: `CONFIRM_RECOVERY_OVERWRITE_OWNER`
+3. **Multi-Factor Production Safeguards (Env Var Alone NOT Sufficient)**:
+   - Target DB `hirevoxa` requires BOTH `ALLOW_PRODUCTION_BOOTSTRAP=true` AND mandatory CLI flag `--production-emergency-override`.
+   - Requires production confirmation phrase: `CONFIRM_EMERGENCY_PRODUCTION_OVERRIDE_HIREVOXA`.
+   - Requires explicit DB name confirmation (`hirevoxa`) and env confirmation (`production`).
+4. **Single Active Super Admin Invariant**:
+   - Exactly ONE active Super Admin can exist at any given time.
+   - When replacing an owner, the former Super Admin is demoted to Operations Admin and suspended with metadata (`supersededReason`). Record is preserved in database (never deleted).
+5. **Safe Rollback Procedure**:
+   - Built-in `--rollback --restore-admin <email>` restores the former Super Admin, demotes and suspends the replacement owner, and records `ADMIN_RECOVERY_ROLLBACK` in `AuditLog`.
+6. **Zero Credential Leaks in Audit Logs**:
+   - All bootstrap, recovery, and rollback actions (success and failure attempts) write sanitized records to `AuditLog`. Passwords, tokens, and bcrypt hashes are completely redacted (`[REDACTED]`).
+7. **Architectural Isolation**:
+   - Zero public HTTP APIs, routers, or application controllers expose or invoke recovery procedures.
+
+---
+
+## 16. Stage 7: Deployed Preview End-to-End Verification & Blocker Report
+
+**Timestamp:** November 15, 2026  
+**Auditor / Roles:** Senior Full-Stack QA Engineer & Deployment Security Architect  
+**Safety Protocol:** Strict Database Isolation (`hirevoxa_qa`), zero production writes, zero bypass without authorization, zero fake reporting.
+
+### A. Deployment Discovery & Endpoint Probing
+1. **Frontend Preview Deployment:**
+   - Active URL: `https://hirevoxa-git-verify-final-pre-produ-4da658-himmatchouhan50-6334.vercel.app`
+   - HTTP Status: `HTTP 302 Found` redirecting to `https://vercel.com/sso-api?url=...` with `Set-Cookie: _vercel_sso_nonce=...`
+   - Real Browser Location: `https://vercel.com/login?next=%2Fsso-api...`
+   - Security Status: **BLOCKED** by Vercel Deployment Protection (SSO Authentication Gate).
+   - Screenshot Proof: `G:\HireVoxa_evidence\preview_stage7\01_preview_frontend_initial.png`
+
+2. **Backend Preview Deployment:**
+   - Active URL: `https://hirevoxa-server-git-verify-final-pr-3ea78a-himmatchouhan50-6334.vercel.app`
+   - Health Probe: `https://hirevoxa-server-git-verify-final-pr-3ea78a-himmatchouhan50-6334.vercel.app/api/health`
+   - HTTP Status: `HTTP 302 Found` redirecting to `https://vercel.com/sso-api?url=...`
+   - Real Browser Location: `https://vercel.com/login?next=%2Fsso-api...`
+   - Security Status: **BLOCKED** by Vercel Deployment Protection (SSO Authentication Gate).
+   - Screenshot Proof: `G:\HireVoxa_evidence\preview_stage7\02_preview_backend_initial.png`
+
+3. **Browser Session Audit:**
+   - Tested dedicated QA profile `C:\Users\Hp\.chrome-qa-profile` and Antigravity browser profile `C:\Users\Hp\.gemini\antigravity-browser-profile`.
+   - Both profiles have zero active Vercel SSO sessions and are stopped at the `Login – Vercel` wall (`03_antigravity_profile_preview_test.png`).
+   - Per non-negotiable safety rules: No security controls or SSO were disabled; no bypass tokens were fabricated.
+
+### B. Verification Categorization Matrix (Deployed Preview Tier)
+- **All 16 Browser Experience Workflows on Deployed Preview:** **BLOCKED** by Vercel Deployment Protection SSO login gate.
+- **Local Sandbox Verification (Baseline):** **VERIFIED PASS** (All 16 workflows previously verified live via Chrome CDP on `http://localhost:5173` and `http://localhost:5000` with evidence in `G:\HireVoxa_evidence\`).
+
+---
+
+## 17. Operations Admin Onboarding, Owner-Controlled RBAC, Approval Center & Preview Deployment
+
+**Date:** November 15, 2026  
+**Auditor / Roles:** Senior Security Architect, Backend Engineer & Enterprise RBAC Specialist  
+**Safety Protocol:** Strict Database Isolation (`hirevoxa_qa`), zero production writes, single Super Admin invariant preserved, held email delivery pending explicit owner authorization.
+
+### A. Super Admin Single-Owner Invariant
+- **Sole Active Super Admin:** `qa+superadmin-1794506891360@example.com` in `hirevoxa_qa`.
+- **Active Super Admin Count:** Strictly 1.
+- **Authority Safeguards:** Only the Super Admin can approve exceptional administrative requests, manage roles, or invite other administrators. Ordinary administrators (Operations Admin, Recruiter, Support, Analyst) cannot promote themselves, create Super Admins, or self-approve requests.
+
+### B. Operations Admin Onboarding Staging
+- **Recipient:** `princejha2028@gmail.com`
+- **Assigned Role:** `operations_admin` (`Operations Admin`)
+- **Staged Document ID in `hirevoxa_qa.admininvitations`:** `6af9b27acfcc455e638c1402`
+- **Status:** `pending`
+- **Token Security:** 32-byte cryptographic random token; only SHA-256 hash stored in MongoDB; plaintext token never stored in database.
+- **Delivery Status:** `blocked` / **PENDING OWNER APPROVAL**.
+- **User Instruction Compliance:** External email dispatch is strictly HELD until explicit Platform Owner approval is granted. Recorded in local QA outbox (`scratch/qa_email_outbox.json`) with URL fragment `#token=...` to avoid access log leakage.
+- **Audit Log ID in `hirevoxa_qa.auditlogs`:** `6af9b27bcfcc455e638c1404` (`action: 'ADMIN_INVITATION_CREATED'`, `outcome: 'success'`, `actorRole: 'super_admin'`).
+
+### C. Owner-Controlled Approval Center & Dynamic Request Flow
+- **Model:** `server/src/models/ApprovalRequest.js` supports `requesterId`, `action`, `permission`, `targetType`, `targetId`, `payload`, `reason`, `status`, `decidedBy`, `decisionNotes`, `expiresAt`.
+- **Workflow Enforcement:**
+  - Operations Admins executing restricted actions (outside assigned role permissions) are intercepted by `adminAuthMiddleware.requirePermission`.
+  - Middleware returns `requiresApproval: true`, logs `UNAUTHORIZED_ACCESS_ATTEMPT` with `outcome: 'denied'`, and alerts Super Admin.
+  - Submitting an approval request creates a pending request.
+  - Super Admin Approval Center (`/admin/approvals`) allows the Platform Owner to inspect payloads, review reasons, and approve or reject.
+  - Self-approval is strictly prohibited (`requesterId !== deciderId`).
+  - Approved requests can be executed using `x-approval-request-id`, which validates exact binding and marks the request as `executed`.
+- **Activity Dashboard:** `GET /api/admin/governance/activity` provides the Super Admin with live visibility into pending reviews, unauthorized access attempts, and administrative security alerts.
+
+### D. Enhanced Audit Trail
+- **Outcome Statuses:** `success`, `denied`, `failure`.
+- **Differential Tracking:** `previousValue` and `newValue` record state changes before and after mutations.
+- **Governance Linking:** `approvalRequestId` and `approvingSuperAdmin` tie exceptional executions directly to the authorizing Super Admin decision.
+- **Frontend Audit Inspection:** `/admin/audit-logs` includes outcome filtering, status badges, and diff inspection modal.
+
+### E. Verification Summary
+- **Automated Governance Tests:** `tests/admin_governance.test.js` — **13/13 PASS**.
+- **Full Server Test Suite:** `npm test` — **309/309 PASS across 33 suites (100% pass rate in ~54s)**.
+- **Client Build & Lint:** `vite build` — **Exit code 0 (clean build in 3.46s)**; `oxlint` — **0 errors**.
+
+
+
+

@@ -43,6 +43,7 @@ import AdminTeamPage from './pages/admin/AdminTeamPage';
 import AdminCandidatesPage from './pages/admin/AdminCandidatesPage';
 import AdminInterviewsPage from './pages/admin/AdminInterviewsPage';
 import AdminEmailMonitoringPage from './pages/admin/AdminEmailMonitoringPage';
+import AdminApprovalsPage from './pages/admin/AdminApprovalsPage';
 import AcceptInvitationPage from './pages/AcceptInvitationPage';
 import PricingPage from './pages/PricingPage';
 
@@ -140,6 +141,7 @@ export default function App() {
           >
             <Route index element={<AdminOverviewPage />} />
             <Route path="team" element={<AdminTeamPage />} />
+            <Route path="approvals" element={<AdminApprovalsPage />} />
             <Route path="users" element={<AdminUsersPage />} />
             <Route path="candidates" element={<AdminCandidatesPage />} />
             <Route path="interviews" element={<AdminInterviewsPage />} />

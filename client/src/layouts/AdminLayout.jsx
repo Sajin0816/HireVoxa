@@ -21,7 +21,8 @@ import {
   DollarSign,
   UserCheck,
   Calendar,
-  Mail
+  Mail,
+  ShieldCheck
 } from 'lucide-react';
 
 export default function AdminLayout() {
@@ -65,6 +66,7 @@ export default function AdminLayout() {
 
   const navItems = [
     { label: 'Overview', to: '/admin', end: true, icon: LayoutDashboard },
+    { label: 'Approval Center', to: '/admin/approvals', icon: ShieldCheck, permission: PERMISSIONS.MANAGE_TEAM },
     { label: 'Team Management', to: '/admin/team', icon: Shield, permission: PERMISSIONS.MANAGE_TEAM },
     { label: 'User Directory', to: '/admin/users', icon: Users, permission: PERMISSIONS.VIEW_EMPLOYERS },
     { label: 'Candidates', to: '/admin/candidates', icon: UserCheck, permission: PERMISSIONS.VIEW_CANDIDATES },

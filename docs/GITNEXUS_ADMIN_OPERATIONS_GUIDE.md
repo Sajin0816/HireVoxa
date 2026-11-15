@@ -424,18 +424,51 @@ The platform utilizes **Resend** as its transactional email delivery provider fo
 
 ---
 
-## 11. Production Launch Checklist
+## 11. Super Admin Approval Center & Governance Workflow
+
+To enforce owner-controlled operations without giving unrestricted permissions to team members, GitNexus implements an asynchronous **Approval Request & Decision Workflow**.
+
+### Governance Principles
+1. **Least-Privilege Baseline**: Operations Admins, Recruiters, Support Admins, and Analysts operate with strictly defined permission bounds.
+2. **Dynamic Request Escalation**: When an Operations Admin attempts an action exceeding their assigned role, the system intercepts the request, generates an `UNAUTHORIZED_ACCESS_ATTEMPT` audit log, and permits the operator to submit an explicit `ApprovalRequest` to the Super Admin.
+3. **Owner-Only Decision Authority**: Only the Platform Owner (`super_admin`) has the authority to approve or reject requests. Self-approval is strictly forbidden (`requesterId !== deciderId`).
+4. **Exact Scope & Expiration Binding**: Each approved request produces a time-limited one-time execution token (`expiresAt` = 24h), strictly bound to the target resource, permission, and payload hash.
+5. **Traceable Audit Differential**: Exceptional executions require the `x-approval-request-id` header. The audit trail links the execution directly to the approving Super Admin and captures before-and-after state diffs.
+
+### Super Admin Activity Dashboard
+Located at `/admin/approvals` (API: `GET /api/admin/governance/activity`), the dashboard surfaces:
+* Pending approval requests awaiting Platform Owner review.
+* Unauthorized access attempts and security alerts across the administrative workspace.
+* Historical approved/rejected governance requests with full payload inspection.
+
+---
+
+## 12. Operations Team Onboarding: Staged Member Status
+
+### Operations Admin Provisioning
+* **Designated Recipient:** `princejha2028@gmail.com`
+* **Assigned Role:** `Operations Admin` (`operations_admin`)
+* **Staged Invitation ID:** `6af9b27acfcc455e638c1402`
+* **Status:** `pending` (Cryptographic token generated; SHA-256 hash stored in MongoDB Atlas)
+* **Delivery Status:** `blocked` / **PENDING OWNER APPROVAL**
+* **Outbox Record:** Recorded in local QA outbox (`scratch/qa_email_outbox.json`) with `#token=...` fragment.
+* **External Email Policy:** Strictly held. No external email is dispatched until explicit Platform Owner approval is granted.
+
+---
+
+## 13. Production Launch Checklist
 
 | Area | Checkpoint | Status | Verification Detail |
 | :--- | :--- | :---: | :--- |
 | **Bootstrap** | Single Super Admin bootstrap CLI implemented | **VERIFIED** | Enforces complexity, rejects CLI passwords, single-owner lock. |
 | **RBAC** | 5 canonical roles enforced on API | **VERIFIED** | Table-driven permissions matrix passing 23/23 RBAC tests. |
+| **Governance** | Super Admin Approval Center & RBAC workflow | **VERIFIED** | 13/13 governance tests pass; self-approval prohibited; before/after diffs. |
 | **Invitations** | Cryptographic 32-byte token with SHA-256 hash | **VERIFIED** | 48-hour expiration, atomic acceptance, URL fragment masking. |
 | **Session Security** | In-database status verification on mutation | **VERIFIED** | Suspended accounts immediately rejected (HTTP 403 Forbidden). |
-| **Audit Logs** | Immutable append-only logging | **VERIFIED** | Sensitive credential fields and raw tokens redacted. |
+| **Audit Logs** | Immutable append-only logging with outcomes & diffs | **VERIFIED** | Sensitive credential fields redacted; before/after JSON diffs. |
 | **Database Isolation**| Production (`hirevoxa`) vs QA (`hirevoxa_qa`) | **VERIFIED** | Fail-closed preview protection verified. |
-| **Full Test Suite** | Backend automated test pass | **VERIFIED** | 287/287 tests passing across 32 test suites. |
-| **Frontend Build** | Production Vite build & lint | **VERIFIED** | Zero syntax errors, zero lint errors, build in 11.19s. |
+| **Full Test Suite** | Backend automated test pass | **VERIFIED** | 309/309 tests passing across 33 test suites. |
+| **Frontend Build** | Production Vite build & lint | **VERIFIED** | Zero syntax errors, zero lint errors, build in 3.46s. |
 | **Live QA Verification**| End-to-end admin lifecycle verified | **VERIFIED** | 9/9 checkpoints verified via Chrome CDP with evidence screenshots. |
+| **Team Onboarding** | Operations Admin staged (`princejha2028@gmail.com`) | **STAGED** | Invitation generated in `hirevoxa_qa`; external email held for owner approval. |
 | **Production Secrets** | `RESEND_API_KEY` & production MongoDB URI | **PENDING** | To be injected by Platform Owner during final Go-Live. |
-| **Team Onboarding** | Operations team member invitations | **PENDING** | Team accounts uninvited; ready for onboarding post-launch. |

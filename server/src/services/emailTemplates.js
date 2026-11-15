@@ -362,38 +362,67 @@ export function adminInvitationTemplate({ email, role, inviteUrl, inviterEmail, 
   const subject = `[Action Required] You have been invited to join GitNexus Administration`;
   const previewText = `You have been granted ${role} administrative access to GitNexus.`;
 
+  const roleAuthorities = {
+    operations_admin: 'Manage Candidates, Employers, Job Moderation, Application Pipelines, and Support Operations.',
+    recruiter: 'Talent Directory search, Candidate profiles, Application review, and Interview oversight.',
+    support_admin: 'Support Helpdesk management, User account assistance, and dispute resolution.',
+    analyst: 'Read-only Operational Analytics, Email delivery monitoring, and Report exports.',
+    super_admin: 'Full platform governance, team management, security settings, and Approval Center.'
+  };
+
+  const authorizedScope = roleAuthorities[role] || 'Standard operations within assigned role permissions.';
+
   const contentHtml = `
     <h1 style="color: #F8FAFC; font-size: 22px; font-weight: 700; margin: 0 0 16px;">Administrative Access Granted</h1>
     <p style="color: #94A3B8; font-size: 14px; line-height: 1.6; margin: 0 0 16px;">
       Hello,<br/><br/>
-      You have been invited by <strong>${inviterEmail || 'Platform Administration'}</strong> to join the GitNexus operations team with role privileges: <strong style="color: #38BDF8;">${role}</strong>.
+      You have been invited by the platform owner (<strong>${inviterEmail || 'Platform Owner'}</strong>) to join the GitNexus operations team as a <strong style="color: #38BDF8;">${role}</strong>.
     </p>
+
     <div style="background-color: #0F172A; border: 1px solid #1E293B; border-radius: 8px; padding: 16px; margin: 0 0 20px;">
-      <p style="color: #94A3B8; font-size: 13px; margin: 0 0 6px;"><strong>Assigned Role:</strong> <span style="color: #F8FAFC;">${role}</span></p>
-      <p style="color: #94A3B8; font-size: 13px; margin: 0 0 6px;"><strong>Account Email:</strong> <span style="color: #F8FAFC;">${email}</span></p>
+      <p style="color: #94A3B8; font-size: 13px; margin: 0 0 8px;"><strong>Assigned Role:</strong> <span style="color: #F8FAFC;">${role}</span></p>
+      <p style="color: #94A3B8; font-size: 13px; margin: 0 0 8px;"><strong>Authorized Scope:</strong> <span style="color: #38BDF8;">${authorizedScope}</span></p>
+      <p style="color: #94A3B8; font-size: 13px; margin: 0 0 8px;"><strong>Account Email:</strong> <span style="color: #F8FAFC;">${email}</span></p>
       <p style="color: #94A3B8; font-size: 13px; margin: 0;"><strong>Link Expiration:</strong> <span style="color: #F8FAFC;">${expiresHours} hours</span></p>
     </div>
+
+    <div style="background-color: #1E1B4B; border: 1px solid #3730A3; border-radius: 8px; padding: 14px; margin: 0 0 20px;">
+      <h3 style="color: #C7D2FE; font-size: 13px; font-weight: 600; margin: 0 0 6px;">Governance & Security Policy Notice</h3>
+      <ul style="color: #A5B4FC; font-size: 12px; line-height: 1.6; margin: 0; padding-left: 18px;">
+        <li><strong>Least-Privilege RBAC:</strong> Your access is strictly limited to your assigned role.</li>
+        <li><strong>Approval Required:</strong> Any exceptional operations outside your permissions require explicit Super Admin approval via the Approval Center.</li>
+        <li><strong>Complete Monitoring:</strong> All administrative actions, data views, and mutations are permanently recorded in the append-only audit trail.</li>
+      </ul>
+    </div>
+
     <p style="color: #94A3B8; font-size: 13px; line-height: 1.6; margin: 0 0 24px;">
-      Please click below to activate your administrative account and set your secure password. This invitation is single-use and time-limited.
+      Please click below to activate your administrative account and set your confidential password. This cryptographic invitation link is single-use and time-limited.
     </p>
   `;
 
   const text = `
-Administrative Access Granted
+Administrative Access Granted — GitNexus Operations
 
 Hello,
 
-You have been invited by ${inviterEmail || 'Platform Administration'} to join the GitNexus operations team with role: ${role}.
+You have been invited by the platform owner (${inviterEmail || 'Platform Owner'}) to join the GitNexus operations team.
 - Assigned Role: ${role}
+- Authorized Scope: ${authorizedScope}
 - Account Email: ${email}
 - Link Expiration: ${expiresHours} hours
 
-Activate your account: ${inviteUrl}
+GOVERNANCE & SECURITY POLICY:
+1. Least-Privilege RBAC: Access is strictly limited to your assigned role.
+2. Super Admin Approval: Exceptional actions outside your scope require explicit owner approval via the Approval Center.
+3. Complete Monitoring: All administrative actions are permanently recorded in the append-only audit log.
+
+Activate your account and set your password:
+${inviteUrl}
 `;
 
   return {
     subject,
-    html: baseLayout({ title: subject, previewText, contentHtml, ctaText: 'Accept Invitation & Activate', ctaUrl: inviteUrl }),
+    html: baseLayout({ title: subject, previewText, contentHtml, ctaText: 'Accept Invitation & Set Password', ctaUrl: inviteUrl }),
     text
   };
 }

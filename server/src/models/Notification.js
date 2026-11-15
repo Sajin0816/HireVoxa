@@ -16,7 +16,13 @@ const notificationSchema = new mongoose.Schema(
         'INTERVIEW_CANCELLED',
         'MESSAGE_RECEIVED',
         'OFFER_MADE',
-        'PLACEMENT_ELIGIBLE'
+        'PLACEMENT_ELIGIBLE',
+        'APPROVAL_REQUEST_SUBMITTED',
+        'APPROVAL_REQUEST_DECIDED',
+        'UNAUTHORIZED_ACCESS_ATTEMPT',
+        'ADMIN_ACCOUNT_STATUS_CHANGED',
+        'ADMIN_ROLE_CHANGED',
+        'SECURITY_ALERT'
       ],
       required: true
     },
