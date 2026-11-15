@@ -1272,7 +1272,9 @@ class InMemoryStore {
       targetType: logData.targetType,
       targetId: logData.targetId,
       outcome: logData.outcome || 'SUCCESS',
-      metadata: logData.metadata || {},
+      reason: logData.reason || '',
+      details: logData.details || logData.metadata || {},
+      metadata: logData.metadata || logData.details || {},
       ipAddress: logData.ipAddress || '127.0.0.1',
       userAgent: logData.userAgent || '',
       createdAt: new Date()

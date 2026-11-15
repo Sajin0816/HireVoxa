@@ -68,9 +68,14 @@ Public registration endpoints (`POST /api/auth/register`) strictly reject attemp
 
 ### Security Invariants Enforced by Bootstrap CLI
 * **No Command-Line Passwords**: Passing `--password` on the CLI is strictly prohibited to prevent credential exposure in shell history (`~/.bash_history`), process listings (`ps aux`), and CI logs.
-* **Single Super Admin Lock**: If an active Super Admin exists in the target database, the script immediately aborts with `Single-Super-Admin lock active`.
+* **Single Active Super Admin Lock**: If an active Super Admin exists in the target database, the script immediately aborts with `Single-Super-Admin lock active`.
 * **Complexity Validation**: Passwords must contain at least 10 characters, at least one digit, and at least one special character.
-* **Production Guard**: Execution against the production database `hirevoxa` is blocked by default safety policy unless explicitly authorized with `ALLOW_PRODUCTION_BOOTSTRAP=true`.
+* **Multi-Factor Production Safeguards**: Execution against the production database `hirevoxa` is blocked by default safety policy. An environment variable alone is NOT sufficient. Production execution requires:
+  1. `ALLOW_PRODUCTION_BOOTSTRAP=true`
+  2. Mandatory CLI flag: `--production-emergency-override`
+  3. Confirmation phrase: `CONFIRM_EMERGENCY_PRODUCTION_OVERRIDE_HIREVOXA`
+  4. Explicit target database confirmation matching `hirevoxa`
+  5. Explicit target environment confirmation matching `production`
 
 ### Step-by-Step Operator Instructions
 
@@ -87,14 +92,22 @@ BOOTSTRAP_ADMIN_PASSWORD="<STRONG_PASSWORD_MIN_10_CHARS>" node src/scripts/boots
 
 #### For Production Launch (`hirevoxa`):
 > [!IMPORTANT]
-> The operator must set `ALLOW_PRODUCTION_BOOTSTRAP=true` and provide authoritative production MongoDB credentials in the execution shell. Never commit production credentials.
+> The operator must set `ALLOW_PRODUCTION_BOOTSTRAP=true`, pass `--production-emergency-override`, and provide authoritative production MongoDB credentials in the execution shell. Never commit production credentials.
 
 ```bash
 cd G:\HireVoxa\server
 
-# Interactive masked prompt:
-ALLOW_PRODUCTION_BOOTSTRAP=true node src/scripts/bootstrapAdmin.js --email "owner@gitnexus.com" --name "Platform Owner"
+# Production initial bootstrap with interactive multi-factor verification:
+ALLOW_PRODUCTION_BOOTSTRAP=true node src/scripts/bootstrapAdmin.js \
+  --email "owner@gitnexus.com" \
+  --name "Platform Owner" \
+  --production-emergency-override
 ```
+When prompted, type:
+1. `CONFIRM_EMERGENCY_PRODUCTION_OVERRIDE_HIREVOXA`
+2. `hirevoxa` (target database confirmation)
+3. `production` (target environment confirmation)
+4. Enter the masked root password.
 
 ### Database Verification
 Connect to your MongoDB cluster via `mongosh` or MongoDB Compass and verify the newly provisioned document:
@@ -118,33 +131,102 @@ db.users.countDocuments({
 
 ---
 
-## 3. Emergency Account Recovery
+## 3. Emergency Account Recovery & Rollback
 
 If the primary Super Admin account becomes inaccessible, locked, or credentials are lost, the emergency recovery procedure restores administrative control.
 
 ### Safety Model & Pre-Flight Checks
-1. Recovery requires the explicit CLI flag `--force-recovery`.
-2. Recovery requires entering the exact confirmation phrase:
-   `CONFIRM_RECOVERY_OVERWRITE_OWNER`
-3. **Single Super Admin Invariant**: If recovery provisions a different email than the existing Super Admin, the script **automatically suspends and demotes** the previous Super Admin account to prevent multiple concurrent root administrators.
-4. **Audit Trail**: Every recovery execution creates an immutable `AuditLog` entry in MongoDB.
+1. **CLI-Only Access**: Recovery logic is strictly bound to internal CLI scripts (`bootstrapAdmin.js` and `bootstrap_super_admin.js`). Zero public HTTP routes or application controllers expose recovery functionality.
+2. **Accidental Replacement Prevention**: Passing `--force-recovery` with a different email than the existing Super Admin will **REJECT** immediately by default. Replacing an active Super Admin with a new identity requires the explicit `--replace-super-admin` flag and dual identity confirmation.
+3. **Five-Point Identity & Environment Verification**:
+   - Current administrator identity confirmation (must match existing Super Admin email).
+   - Replacement administrator identity confirmation (must match requested recovery email).
+   - Target database confirmation (must match connected database).
+   - Target environment confirmation (must match active environment).
+   - Recovery confirmation phrase: `CONFIRM_RECOVERY_OVERWRITE_OWNER`.
+4. **Single Super Admin Invariant**: If recovery provisions a replacement Super Admin, the previous Super Admin is automatically **demoted to Operations Admin and suspended** with audit trail preservation (`supersededReason`), ensuring strictly ONE active Super Admin exists at all times.
+5. **Safe Rollback Procedure**: If an emergency takeover must be reversed, the built-in `--rollback` command restores the original Super Admin, demotes the replacement, and audits the transition.
+6. **Zero Credential Leaks in Audit Logs**: All recovery and rollback actions (both successful and failed attempts) write immutable records to `AuditLog`. Password strings, tokens, and bcrypt hashes are completely redacted (`[REDACTED]`).
 
-### Recovery Execution Command
+### Procedure A: Credential Recovery of Existing Super Admin (Lost Password / Account Locked)
+When recovering access for the *same* Super Admin email:
 ```bash
 cd G:\HireVoxa\server
 
-# Execute with interactive confirmation prompt:
-ALLOW_PRODUCTION_BOOTSTRAP=true node src/scripts/bootstrapAdmin.js --email "owner@gitnexus.com" --name "Platform Owner" --force-recovery
+# For QA:
+node src/scripts/bootstrapAdmin.js --email "owner@gitnexus.com" --force-recovery
+
+# For Production (requires multi-factor override):
+ALLOW_PRODUCTION_BOOTSTRAP=true node src/scripts/bootstrapAdmin.js \
+  --email "owner@gitnexus.com" \
+  --force-recovery \
+  --production-emergency-override
 ```
 When prompted:
-1. Enter the new strong password (masked).
-2. Type `CONFIRM_RECOVERY_OVERWRITE_OWNER` exactly.
+1. Confirm target database and environment.
+2. Type `CONFIRM_RECOVERY_OVERWRITE_OWNER`.
+3. Provide the new strong password.
 
-### Verification After Recovery
-Verify the audit log entry in MongoDB:
+### Procedure B: Super Admin Replacement (Emergency Ownership Takeover)
+When replacing an inaccessible or compromised Super Admin with a *new* administrator email:
+```bash
+cd G:\HireVoxa\server
+
+# Execute replacement takeover (QA):
+node src/scripts/bootstrapAdmin.js \
+  --email "newowner@gitnexus.com" \
+  --name "New Platform Owner" \
+  --force-recovery \
+  --replace-super-admin
+
+# Execute replacement takeover (Production):
+ALLOW_PRODUCTION_BOOTSTRAP=true node src/scripts/bootstrapAdmin.js \
+  --email "newowner@gitnexus.com" \
+  --name "New Platform Owner" \
+  --force-recovery \
+  --replace-super-admin \
+  --production-emergency-override
+```
+When prompted:
+1. Confirm current Super Admin email.
+2. Confirm replacement Super Admin email.
+3. Confirm target database (`hirevoxa`) and environment (`production`).
+4. Type `CONFIRM_RECOVERY_OVERWRITE_OWNER`.
+5. Enter the new root password.
+
+### Procedure C: Account Recovery Rollback
+If an emergency replacement was temporary or must be rolled back to the original Super Admin:
+```bash
+cd G:\HireVoxa\server
+
+node src/scripts/bootstrapAdmin.js \
+  --rollback \
+  --restore-admin "originalowner@gitnexus.com"
+```
+When prompted:
+1. Confirm current Super Admin email (the temporary owner).
+2. Confirm restored Super Admin email (`originalowner@gitnexus.com`).
+3. Confirm target database and environment.
+4. Type `CONFIRM_ROLLBACK_RESTORE_SUPER_ADMIN`.
+5. Enter new password for the restored owner (or leave unset to keep existing hash).
+
+The script restores `originalowner@gitnexus.com` to `active` `super_admin`, demotes and suspends the temporary owner to `operations_admin`, and writes `ADMIN_RECOVERY_ROLLBACK` to `AuditLog`.
+
+### Verification After Recovery or Rollback
+Verify the audit log and user status in MongoDB:
 ```javascript
 use hirevoxa;
-db.auditlogs.find({ action: "ADMIN_BOOTSTRAP_RECOVERY" }).sort({ createdAt: -1 }).limit(1);
+
+// Inspect recent recovery / rollback audit logs
+db.auditlogs.find(
+  { action: { $in: ["ADMIN_BOOTSTRAP_RECOVERY", "ADMIN_RECOVERY_ROLLBACK", "ADMIN_STATUS_UPDATED"] } }
+).sort({ createdAt: -1 }).limit(5);
+
+// Verify strictly ONE active Super Admin exists
+db.users.find(
+  { role: "admin", adminRole: "super_admin", status: "active" },
+  { name: 1, email: 1, adminRole: 1, status: 1 }
+);
 ```
 
 ---
