@@ -50,12 +50,12 @@ export default function PricingPage() {
 
   const faqs = [
     {
-      q: 'Do software candidates ever pay to use Hirevoxa?',
+      q: 'Do software candidates ever pay to use GitNexus?',
       a: 'Never. Candidate membership, profile creation, skill assessments, job discovery, direct applications, and interview scheduling are 100% free forever. We will never introduce candidate paywalls or deduct fees from candidate compensation.'
     },
     {
       q: 'What is the Employer Starter pilot?',
-      a: `Employer Starter ($0) allows verified hiring companies to evaluate Hirevoxa without payment details. You can publish up to 5 active requisitions and evaluate candidates directly before upgrading to a paid tier.`
+      a: `Employer Starter ($0) allows verified hiring companies to evaluate GitNexus without payment details. You can publish up to 5 active requisitions and evaluate candidates directly before upgrading to a paid tier.`
     },
     {
       q: 'When is the $2,500 placement fee charged?',
@@ -63,7 +63,7 @@ export default function PricingPage() {
     },
     {
       q: `How does the ${guaranteeDays}-day replacement guarantee work?`,
-      a: `Every qualifying placement is backed by a full ${guaranteeDays}-day replacement guarantee. If a placed software engineer departs or does not meet agreed performance benchmarks within ${guaranteeDays} days, Hirevoxa will replace the talent at no additional placement fee or issue a full credit.`
+      a: `Every qualifying placement is backed by a full ${guaranteeDays}-day replacement guarantee. If a placed software engineer departs or does not meet agreed performance benchmarks within ${guaranteeDays} days, GitNexus will replace the talent at no additional placement fee or issue a full credit.`
     },
     {
       q: 'What is included in the $199/month Employer Pro plan?',
@@ -161,7 +161,7 @@ export default function PricingPage() {
               </div>
               <h2 className="text-2xl font-bold text-[#F5F5F5] mb-2">Employer Starter</h2>
               <p className="text-sm text-[#A3A3A3] mb-6 leading-relaxed">
-                Evaluate Hirevoxa talent matching, post real requisitions, and review calibrated Latin American engineers.
+                Evaluate GitNexus talent matching, post real requisitions, and review calibrated Latin American engineers.
               </p>
               <div className="mb-8">
                 <span className="text-4xl font-black text-[#F5F5F5]">{starterPrice}</span>
@@ -274,7 +274,7 @@ export default function PricingPage() {
               </h2>
               <p className="text-base text-[#A3A3A3] leading-relaxed mb-6 max-w-2xl">
                 Payable strictly upon a confirmed hire. Unlike traditional agencies charging 20–25% of annual salary,
-                Hirevoxa charges a flat, transparent fee of {placementFee} backed by our industry-leading {guaranteeDays}-day replacement policy.
+                GitNexus charges a flat, transparent fee of {placementFee} backed by our industry-leading {guaranteeDays}-day replacement policy.
               </p>
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 pt-4 border-t border-[#262626]">
                 <div>
@@ -311,7 +311,7 @@ export default function PricingPage() {
         <div className="text-center mb-12">
           <h2 className="text-3xl font-bold text-[#F5F5F5] mb-3">Frequently Asked Questions</h2>
           <p className="text-sm text-[#A3A3A3]">
-            Straightforward answers regarding Hirevoxa plans, pilot limits, and billing terms.
+            Straightforward answers regarding GitNexus plans, pilot limits, and billing terms.
           </p>
         </div>
 

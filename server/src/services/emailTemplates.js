@@ -56,8 +56,8 @@ function baseLayout({ title, previewText, contentHtml, ctaText, ctaUrl }) {
           </tr>
           <tr>
             <td class="footer">
-              This is an automated notification from Hirevoxa.<br>
-              &copy; ${currentYear} Hirevoxa Inc. Connecting verified engineering teams and elite Latin American talent.
+              This is an automated notification from GitNexus.<br>
+              &copy; ${currentYear} GitNexus Inc. Connecting verified engineering teams and elite Latin American talent.
             </td>
           </tr>
         </table>
@@ -74,16 +74,16 @@ function baseLayout({ title, previewText, contentHtml, ctaText, ctaUrl }) {
 export function registrationWelcomeTemplate({ name, role, loginUrl }) {
   const isCandidate = role === 'candidate';
   const subject = isCandidate
-    ? 'Welcome to Hirevoxa — Complete Your LatAm Engineering Profile'
-    : 'Welcome to Hirevoxa — Start Hiring Elite Latin American Talent';
+    ? 'Welcome to GitNexus — Complete Your LatAm Engineering Profile'
+    : 'Welcome to GitNexus — Start Hiring Elite Latin American Talent';
 
   const previewText = isCandidate
     ? 'Your candidate profile is active. Showcase your tech stack and connect with top US companies.'
     : 'Your hiring workspace is ready. Publish requisitions and discover top engineers.';
 
   const contentHtml = `
-    <h1>Welcome to Hirevoxa, ${name}!</h1>
-    <p>Thank you for joining Hirevoxa. We bridge high-growth technology companies with verified, elite Latin American software engineers operating in North American timezones.</p>
+    <h1>Welcome to GitNexus, ${name}!</h1>
+    <p>Thank you for joining GitNexus. We bridge high-growth technology companies with verified, elite Latin American software engineers operating in North American timezones.</p>
     <div class="highlight-box">
       <div class="highlight-label">Account Role</div>
       <div class="highlight-val">${isCandidate ? 'Software Engineer / Candidate' : 'Hiring Organization / Employer'}</div>
@@ -94,9 +94,9 @@ export function registrationWelcomeTemplate({ name, role, loginUrl }) {
     </p>
   `;
 
-  const text = `Welcome to Hirevoxa, ${name}!
+  const text = `Welcome to GitNexus, ${name}!
 
-Thank you for joining Hirevoxa. We bridge high-growth technology companies with verified, elite Latin American software engineers operating in North American timezones.
+Thank you for joining GitNexus. We bridge high-growth technology companies with verified, elite Latin American software engineers operating in North American timezones.
 
 Account Role: ${isCandidate ? 'Software Engineer / Candidate' : 'Hiring Organization / Employer'}
 
@@ -191,13 +191,13 @@ Track your application: ${applicationUrl}
 
 // 4. Message Received Notification Template
 export function messageReceivedNotificationTemplate({ recipientName, senderName, messageSnippet, conversationUrl, isCandidateRecipient }) {
-  const subject = `New Message from ${senderName} on Hirevoxa`;
+  const subject = `New Message from ${senderName} on GitNexus`;
   const previewText = `${senderName} sent you a message: "${messageSnippet}"`;
 
   const contentHtml = `
     <h1>New Direct Message</h1>
     <p>Hello ${recipientName},</p>
-    <p>You have received a new message from <strong>${senderName}</strong> regarding your technical collaboration on Hirevoxa.</p>
+    <p>You have received a new message from <strong>${senderName}</strong> regarding your technical collaboration on GitNexus.</p>
     <div class="highlight-box">
       <div class="highlight-label">From</div>
       <div class="highlight-val">${senderName}</div>
@@ -211,7 +211,7 @@ export function messageReceivedNotificationTemplate({ recipientName, senderName,
 
 Hello ${recipientName},
 
-You have received a new message from ${senderName} on Hirevoxa:
+You have received a new message from ${senderName} on GitNexus:
 "${messageSnippet}"
 
 Open conversation and reply: ${conversationUrl}
@@ -359,14 +359,14 @@ Check your application: ${applicationUrl}
  * Team Management Admin Invitation Email Template
  */
 export function adminInvitationTemplate({ email, role, inviteUrl, inviterEmail, expiresHours = 48 }) {
-  const subject = `[Action Required] You have been invited to join Hirevoxa Administration`;
-  const previewText = `You have been granted ${role} administrative access to Hirevoxa.`;
+  const subject = `[Action Required] You have been invited to join GitNexus Administration`;
+  const previewText = `You have been granted ${role} administrative access to GitNexus.`;
 
   const contentHtml = `
     <h1 style="color: #F8FAFC; font-size: 22px; font-weight: 700; margin: 0 0 16px;">Administrative Access Granted</h1>
     <p style="color: #94A3B8; font-size: 14px; line-height: 1.6; margin: 0 0 16px;">
       Hello,<br/><br/>
-      You have been invited by <strong>${inviterEmail || 'Platform Administration'}</strong> to join the Hirevoxa operations team with role privileges: <strong style="color: #38BDF8;">${role}</strong>.
+      You have been invited by <strong>${inviterEmail || 'Platform Administration'}</strong> to join the GitNexus operations team with role privileges: <strong style="color: #38BDF8;">${role}</strong>.
     </p>
     <div style="background-color: #0F172A; border: 1px solid #1E293B; border-radius: 8px; padding: 16px; margin: 0 0 20px;">
       <p style="color: #94A3B8; font-size: 13px; margin: 0 0 6px;"><strong>Assigned Role:</strong> <span style="color: #F8FAFC;">${role}</span></p>
@@ -383,7 +383,7 @@ Administrative Access Granted
 
 Hello,
 
-You have been invited by ${inviterEmail || 'Platform Administration'} to join the Hirevoxa operations team with role: ${role}.
+You have been invited by ${inviterEmail || 'Platform Administration'} to join the GitNexus operations team with role: ${role}.
 - Assigned Role: ${role}
 - Account Email: ${email}
 - Link Expiration: ${expiresHours} hours

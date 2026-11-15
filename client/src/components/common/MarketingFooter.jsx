@@ -20,20 +20,20 @@ export default function MarketingFooter() {
           <Link
             to="/"
             className="flex items-center transition-opacity hover:opacity-90"
-            aria-label="Hirevoxa Home"
+            aria-label="GitNexus Home"
           >
             <img
-              src="/images/hirevoxa-logo.png"
-              alt="Hirevoxa"
+              src="/images/gitnexus-logo.png"
+              alt="GitNexus"
               className="h-8 md:h-9 w-auto object-contain hidden sm:block"
             />
             <img
-              src="/images/hirevoxa-icon.png"
-              alt="Hirevoxa"
+              src="/images/gitnexus-icon.png"
+              alt="GitNexus"
               className="h-7 w-7 object-contain block sm:hidden"
             />
           </Link>
-          <span>© {new Date().getFullYear()} Hirevoxa Inc. All rights reserved.</span>
+          <span>© {new Date().getFullYear()} GitNexus Inc. All rights reserved.</span>
         </div>
 
         {/* Footer Navigation Links */}

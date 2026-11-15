@@ -65,7 +65,7 @@ export default function AdminBillingPage() {
       setActionLoading(true);
       const res = await api.adminGenerateInvoice({
         placementFeeId,
-        notes: 'Official Hirevoxa Placement Invoice issued by Platform Operations'
+        notes: 'Official GitNexus Placement Invoice issued by Platform Operations'
       });
       setNotification({ type: 'success', message: res.message || 'Invoice generated successfully' });
       await loadMetrics();
@@ -145,7 +145,7 @@ export default function AdminBillingPage() {
       const url = window.URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = `hirevoxa-billing-report-${new Date().toISOString().split('T')[0]}.csv`;
+      a.download = `gitnexus-billing-report-${new Date().toISOString().split('T')[0]}.csv`;
       document.body.appendChild(a);
       a.click();
       a.remove();

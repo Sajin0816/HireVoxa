@@ -113,8 +113,8 @@ export default function RegisterPage() {
     <div className="min-h-screen bg-[#090909] text-[#F5F5F5] flex flex-col justify-center items-center px-4 py-12">
       <Link to="/" className="flex items-center justify-center mb-8 transition-opacity hover:opacity-90">
         <img
-          src="/images/hirevoxa-logo.png"
-          alt="Hirevoxa — Engineering Talent, Amplified"
+          src="/images/gitnexus-logo.png"
+          alt="GitNexus — Engineering Talent, Amplified"
           className="h-10 md:h-12 w-auto object-contain"
         />
       </Link>

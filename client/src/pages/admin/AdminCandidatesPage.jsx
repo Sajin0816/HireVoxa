@@ -52,7 +52,7 @@ export default function AdminCandidatesPage() {
       if (seniority) params.set('seniority', seniority);
       if (verificationStatus) params.set('verificationStatus', verificationStatus);
 
-      const res = await apiRequest(`/api/admin/candidates?${params.toString()}`, {
+      const res = await apiRequest(`/admin/candidates?${params.toString()}`, {
         signal: controller.signal
       });
 

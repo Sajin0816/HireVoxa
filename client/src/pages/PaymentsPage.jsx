@@ -219,7 +219,7 @@ export default function PaymentsPage() {
             <p className="text-xs text-[#A3A3A3] leading-relaxed mb-6 max-w-xl">
               {isPro
                 ? 'Your organization has full access to 50 active job requisitions, advanced candidate filters, multi-seat recruitment, and export tools.'
-                : 'Your organization is evaluating Hirevoxa on the Starter Pilot. You have access to core candidate discovery, applicant tracking, and up to 5 active requisitions.'}
+                : 'Your organization is evaluating GitNexus on the Starter Pilot. You have access to core candidate discovery, applicant tracking, and up to 5 active requisitions.'}
             </p>
 
             {/* Usage Progress Bar */}
@@ -328,7 +328,7 @@ export default function PaymentsPage() {
           <div>
             <h3 className="text-base font-bold text-[#F5F5F5]">Successful Placements & Guarantee Tracking</h3>
             <p className="text-xs text-[#737373] mt-0.5">
-              Every candidate hired through Hirevoxa is logged here with its 90-day replacement policy.
+              Every candidate hired through GitNexus is logged here with its 90-day replacement policy.
             </p>
           </div>
           <span className="text-xs text-[#A3A3A3] font-semibold">

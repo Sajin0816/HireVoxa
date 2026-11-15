@@ -88,11 +88,11 @@ export default function DashboardLayout() {
             </button>
             <Link to="/app" className="flex items-center gap-2">
               <img
-                src="/images/hirevoxa-icon.png"
-                alt="Hirevoxa — Engineering Talent, Amplified"
+                src="/images/gitnexus-icon.png"
+                alt="GitNexus — Engineering Talent, Amplified"
                 className="w-7 h-7 object-contain"
               />
-              <span className="font-extrabold text-sm tracking-tight text-[#F5F5F5]">Hirevoxa</span>
+              <span className="font-extrabold text-sm tracking-tight text-[#F5F5F5]">GitNexus</span>
             </Link>
           </div>
 
@@ -109,7 +109,7 @@ export default function DashboardLayout() {
           <div className="flex items-center gap-2">
             <span className="w-2 h-2 rounded-full bg-[#10B981]" />
             <span>
-              Connected to <strong className="text-[#D4D4D4]">Hirevoxa Latin America Engineering Network</strong>
+              Connected to <strong className="text-[#D4D4D4]">GitNexus Latin America Engineering Network</strong>
             </span>
           </div>
           <span className="hidden sm:inline-block font-mono text-xs text-[#777777]">

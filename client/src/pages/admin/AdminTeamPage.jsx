@@ -73,8 +73,8 @@ export default function AdminTeamPage() {
 
     try {
       const [membersRes, invitesRes] = await Promise.all([
-        apiRequest('/api/admin/team', { signal: controller.signal }),
-        apiRequest('/api/admin/team/invitations', { signal: controller.signal })
+        apiRequest('/admin/team', { signal: controller.signal }),
+        apiRequest('/admin/team/invitations', { signal: controller.signal })
       ]);
 
       setMembers(membersRes.members || []);
@@ -112,7 +112,7 @@ export default function AdminTeamPage() {
         body.confirmPassword = invitePassword;
       }
 
-      const res = await apiRequest('/api/admin/team/invite', {
+      const res = await apiRequest('/admin/team/invite', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(body)
@@ -148,7 +148,7 @@ export default function AdminTeamPage() {
   // Resend Invitation
   const handleResend = async (id, email) => {
     try {
-      const res = await apiRequest(`/api/admin/team/invitations/${id}/resend`, {
+      const res = await apiRequest(`/admin/team/invitations/${id}/resend`, {
         method: 'POST'
       });
       if (res.deliveryStatus === 'blocked') {
@@ -168,7 +168,7 @@ export default function AdminTeamPage() {
       return;
     }
     try {
-      await apiRequest(`/api/admin/team/invitations/${id}`, { method: 'DELETE' });
+      await apiRequest(`/admin/team/invitations/${id}`, { method: 'DELETE' });
       fetchTeamData();
     } catch (err) {
       alert(err.message || 'Failed to revoke invitation.');
@@ -183,7 +183,7 @@ export default function AdminTeamPage() {
     setRoleError('');
 
     try {
-      await apiRequest(`/api/admin/team/${selectedMember._id}/role`, {
+      await apiRequest(`/admin/team/${selectedMember._id}/role`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ role: targetNewRole })
@@ -208,7 +208,7 @@ export default function AdminTeamPage() {
     const newStatus = selectedMember.status === 'suspended' ? 'active' : 'suspended';
 
     try {
-      await apiRequest(`/api/admin/team/${selectedMember._id}/status`, {
+      await apiRequest(`/admin/team/${selectedMember._id}/status`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -580,7 +580,7 @@ export default function AdminTeamPage() {
                 <input
                   type="email"
                   required
-                  placeholder="admin@hirevoxa.internal"
+                  placeholder="admin@gitnexus.internal"
                   value={inviteEmail}
                   onChange={(e) => setInviteEmail(e.target.value)}
                   className="w-full bg-[#1A1A1A] border border-[#2D2D2D] rounded-lg px-3.5 py-2 text-xs text-white placeholder-zinc-500 focus:outline-none focus:border-emerald-500"

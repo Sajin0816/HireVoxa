@@ -56,18 +56,18 @@ export default function MarketingNavbar({ links }) {
         <Link
           to="/"
           className="flex items-center transition-opacity hover:opacity-90 focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 rounded-lg"
-          aria-label="Hirevoxa Home"
+          aria-label="GitNexus Home"
         >
           {/* Desktop & Tablet: Full brand logo */}
           <img
-            src="/images/hirevoxa-logo.png"
-            alt="Hirevoxa — Engineering Talent, Amplified"
+            src="/images/gitnexus-logo.png"
+            alt="GitNexus — Engineering Talent, Amplified"
             className="h-10 md:h-11 w-auto object-contain hidden sm:block"
           />
-          {/* Mobile / Compact: Standalone metallic H symbol */}
+          {/* Mobile / Compact: Standalone metallic GN symbol */}
           <img
-            src="/images/hirevoxa-icon.png"
-            alt="Hirevoxa — Engineering Talent, Amplified"
+            src="/images/gitnexus-icon.png"
+            alt="GitNexus — Engineering Talent, Amplified"
             className="h-9 w-9 object-contain block sm:hidden"
           />
         </Link>

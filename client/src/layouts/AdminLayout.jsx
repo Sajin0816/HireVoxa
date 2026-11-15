@@ -88,7 +88,7 @@ export default function AdminLayout() {
       <div className="md:hidden flex items-center justify-between p-4 bg-[#111111] border-b border-[#262626]">
         <Link to="/admin" className="flex items-center gap-2">
           <Shield className="w-5 h-5 text-emerald-400" />
-          <span className="font-bold text-white text-base tracking-wide">Hirevoxa Ops</span>
+          <span className="font-bold text-white text-base tracking-wide">GitNexus Ops</span>
         </Link>
         <button
           type="button"
@@ -114,7 +114,7 @@ export default function AdminLayout() {
                 <Shield className="w-4 h-4" />
               </div>
               <div>
-                <span className="font-bold text-sm tracking-wide text-white block">Hirevoxa Ops</span>
+                <span className="font-bold text-sm tracking-wide text-white block">GitNexus Ops</span>
                 <span className="text-[10px] text-zinc-500 uppercase tracking-wider font-mono">Control Panel</span>
               </div>
             </Link>
@@ -129,7 +129,7 @@ export default function AdminLayout() {
               </span>
             </div>
             <div className="text-xs font-medium text-zinc-200 truncate">{user?.name || 'Administrator'}</div>
-            <div className="text-[11px] text-zinc-500 truncate">{user?.email || 'admin@hirevoxa.internal'}</div>
+            <div className="text-[11px] text-zinc-500 truncate">{user?.email || 'admin@gitnexus.internal'}</div>
           </div>
 
           {/* Nav List */}

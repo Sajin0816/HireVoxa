@@ -82,8 +82,8 @@ export default function LoginPage() {
       {/* Brand Logo Header */}
       <Link to="/" className="flex items-center justify-center mb-8 transition-opacity hover:opacity-90">
         <img
-          src="/images/hirevoxa-logo.png"
-          alt="Hirevoxa — Engineering Talent, Amplified"
+          src="/images/gitnexus-logo.png"
+          alt="GitNexus — Engineering Talent, Amplified"
           className="h-10 md:h-12 w-auto object-contain"
         />
       </Link>

@@ -12,7 +12,7 @@ export default function HeaderProfile() {
 
   const profile = {
     name: user?.name || 'Hiring Lead',
-    email: user?.email || 'employer@hirevoxa.com',
+    email: user?.email || 'employer@gitnexus.com',
     role: user?.companyName ? `${user.companyName} • Hiring Lead` : 'Employer Workspace',
     joinedDate: user?.joinedDate || 'Active Member',
     avatar: user?.avatar || null
@@ -122,7 +122,7 @@ export default function HeaderProfile() {
           setCallBooked(false);
         }}
         title={`Schedule Strategy Call with ${ae.name}`}
-        subtitle="Dedicated Hirevoxa Account Executive"
+        subtitle="Dedicated GitNexus Account Executive"
       >
         {callBooked ? (
           <div className="text-center py-6">

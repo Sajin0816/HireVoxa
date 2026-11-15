@@ -47,7 +47,7 @@ export default function AdminInterviewsPage() {
       if (interviewType) params.set('interviewType', interviewType);
       if (search) params.set('search', search);
 
-      const res = await apiRequest(`/api/admin/interviews?${params.toString()}`, {
+      const res = await apiRequest(`/admin/interviews?${params.toString()}`, {
         signal: controller.signal
       });
 

@@ -254,7 +254,7 @@ export default function Hero3DCanvas() {
           <div className="w-52 h-52 border border-[#303030] rounded-full flex items-center justify-center">
             <div className="w-32 h-32 bg-[#171717] border border-[#303030] rounded-2xl rotate-45 flex items-center justify-center">
               <span className="text-xs uppercase tracking-widest text-[#A3A3A3] -rotate-45 font-mono">
-                Hirevoxa Core
+                GitNexus Core
               </span>
             </div>
           </div>

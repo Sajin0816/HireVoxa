@@ -32,7 +32,7 @@ export default function AdminEmailMonitoringPage() {
     setError('');
 
     try {
-      const res = await apiRequest('/api/admin/email-monitoring', {
+      const res = await apiRequest('/admin/email-monitoring', {
         signal: controller.signal
       });
       setData(res.monitoring || null);

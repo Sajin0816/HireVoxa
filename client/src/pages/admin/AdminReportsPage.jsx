@@ -23,7 +23,7 @@ export default function AdminReportsPage() {
       const url = window.URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = `hirevoxa_report_${type}_${Date.now()}.csv`;
+      a.download = `gitnexus_report_${type}_${Date.now()}.csv`;
       document.body.appendChild(a);
       a.click();
       document.body.removeChild(a);

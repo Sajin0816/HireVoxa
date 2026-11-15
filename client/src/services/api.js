@@ -36,7 +36,10 @@ export async function request(endpoint, options = {}) {
     return Promise.reject(configError);
   }
 
-  const url = `${API_BASE_URL}${endpoint}`;
+  const normalizedEndpoint = (API_BASE_URL.endsWith('/api') && endpoint.startsWith('/api/'))
+    ? endpoint.slice(4)
+    : endpoint;
+  const url = `${API_BASE_URL}${normalizedEndpoint}`;
   const token = getToken();
 
   const headers = {

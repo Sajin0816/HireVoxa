@@ -101,7 +101,7 @@ export default function AcceptInvitationPage() {
     setIsSubmitting(true);
 
     try {
-      const res = await apiRequest('/api/auth/accept-invitation', {
+      const res = await apiRequest('/auth/accept-invitation', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -135,7 +135,7 @@ export default function AcceptInvitationPage() {
           <div className="inline-flex items-center justify-center w-12 h-12 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-emerald-400 mb-4 shadow-lg shadow-emerald-500/5">
             <Shield className="w-6 h-6" />
           </div>
-          <h1 className="text-2xl font-bold tracking-tight text-white">Join Hirevoxa Operations</h1>
+          <h1 className="text-2xl font-bold tracking-tight text-white">Join GitNexus Operations</h1>
           <p className="text-sm text-zinc-400 mt-2">
             Activate your administrative credentials to access the operations workspace.
           </p>

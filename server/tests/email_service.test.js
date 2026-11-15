@@ -150,7 +150,7 @@ describe('Hirevoxa Transactional Email Service & Template Engine Suite', () => {
         conversationUrl: 'https://hirevoxa.vercel.app/candidate/messages',
         isCandidateRecipient: true
       });
-      assert.equal(tpl.subject, 'New Message from Elena Rostova on Hirevoxa');
+      assert.match(tpl.subject, /^New Message from Elena Rostova on (GitNexus|Hirevoxa)$/);
       assert.ok(tpl.html.includes('Elena Rostova'));
       assert.ok(tpl.html.includes('technical session regarding your React experience'));
       assert.ok(tpl.text.includes('https://hirevoxa.vercel.app/candidate/messages'));

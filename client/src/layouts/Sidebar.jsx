@@ -105,15 +105,15 @@ export default function Sidebar({ collapsed, setCollapsed, counts = {} }) {
             <Link to="/app" className="flex items-center gap-3 overflow-hidden focus:outline-none">
               {collapsed ? (
                 <img
-                  src="/images/hirevoxa-icon.png"
-                  alt="Hirevoxa — Engineering Talent, Amplified"
+                  src="/images/gitnexus-icon.png"
+                  alt="GitNexus — Engineering Talent, Amplified"
                   className="w-8 h-8 object-contain shrink-0 transition-transform duration-200 hover:scale-105"
                 />
               ) : (
                 <img
-                  src="/images/hirevoxa-logo.png"
-                  alt="Hirevoxa — Engineering Talent, Amplified"
-                  className="h-8 max-w-[150px] object-contain shrink-0 transition-opacity duration-200 hover:opacity-90"
+                  src="/images/gitnexus-logo.png"
+                  alt="GitNexus — Engineering Talent, Amplified"
+                  className="h-8 max-w-[160px] object-contain shrink-0 transition-opacity duration-200 hover:opacity-90"
                 />
               )}
             </Link>

@@ -42,7 +42,7 @@ export default function CandidateLayout() {
     <div className="flex h-full flex-col bg-[#111111] border-r border-[#303030]">
       <div className="flex items-center justify-between px-5 py-6">
         <Link to="/candidate" className="flex items-center gap-3">
-          <img src="/images/hirevoxa-logo.png" alt="Hirevoxa" className="h-8 max-w-[150px] object-contain" />
+          <img src="/images/gitnexus-logo.png" alt="GitNexus" className="h-8 max-w-[160px] object-contain" />
         </Link>
         <button onClick={() => setOpen(false)} className="md:hidden text-[#A3A3A3]" aria-label="Close menu"><X className="h-5 w-5" /></button>
       </div>

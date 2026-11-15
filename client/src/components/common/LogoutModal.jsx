@@ -83,7 +83,7 @@ export default function LogoutModal({ isOpen, onClose, onConfirm, isSubmitting =
               Confirm Logout
             </h3>
             <p id="logout-modal-description" className="text-xs text-[#A3A3A3] mt-1.5 leading-relaxed">
-              Are you sure you want to log out of your Hirevoxa account?
+              Are you sure you want to log out of your GitNexus account?
             </p>
           </div>
         </div>

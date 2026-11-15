@@ -90,7 +90,7 @@ export default function LandingPage() {
       a: 'Latin America offers senior software engineers with direct timezone overlap with US operational hours (EST, CST, and PST). Teams benefit from synchronous communication, strong cultural alignment with high-velocity product development, and transparent international compensation.'
     },
     {
-      q: 'How does Hirevoxa evaluate candidate technical competence?',
+      q: 'How does GitNexus evaluate candidate technical competence?',
       a: 'Every engineer in our directory undergoes verification of past employment records, standardized technical assessments, and a live peer architecture review covering system design, clean code practices, and English communication clarity.'
     },
     {
@@ -99,7 +99,7 @@ export default function LandingPage() {
     },
     {
       q: 'How are international contracts and compliance handled?',
-      a: 'Hirevoxa facilitates standardized independent contractor agreements compliant with US cross-border labor regulations and IRS W-8BEN filing requirements, ensuring frictionless onboarding and automated monthly billing.'
+      a: 'GitNexus facilitates standardized independent contractor agreements compliant with US cross-border labor regulations and IRS W-8BEN filing requirements, ensuring frictionless onboarding and automated monthly billing.'
     }
   ];
 
@@ -233,7 +233,7 @@ export default function LandingPage() {
         </div>
       </section>
 
-      {/* 4. How Hirevoxa Works */}
+      {/* 4. How GitNexus Works */}
       <section id="workflow" className="py-24 px-6 border-b border-[#303030] bg-[#101010]">
         <div className="max-w-7xl mx-auto">
           <div className="text-center max-w-2xl mx-auto mb-16">
@@ -350,7 +350,7 @@ export default function LandingPage() {
                 Calibrated algorithms. No opaque claims.
               </h2>
               <p className="text-xs sm:text-sm text-[#A3A3A3] leading-relaxed mb-6">
-                Hirevoxa calculates candidate compatibility deterministically. Every score on your dashboard shows an exact breakdown of why a talent matches your open requisition.
+                GitNexus calculates candidate compatibility deterministically. Every score on your dashboard shows an exact breakdown of why a talent matches your open requisition.
               </p>
 
               <div className="space-y-4">
