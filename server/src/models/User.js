@@ -42,7 +42,18 @@ const userSchema = new mongoose.Schema(
     joinedDate: { type: String, default: '' },
     isDemoRecord: { type: Boolean, default: false },
     failedLoginAttempts: { type: Number, default: 0 },
-    lockoutUntil: { type: Date, default: null }
+    lockoutUntil: { type: Date, default: null },
+    settings: {
+      notificationPreferences: {
+        newCandidates: { type: Boolean, default: true },
+        interviewReminders: { type: Boolean, default: true },
+        weeklyReport: { type: Boolean, default: false }
+      },
+      emailNotifications: { type: Boolean, default: true }
+    },
+    resetPasswordToken: { type: String, default: null, index: true },
+    resetPasswordExpires: { type: Date, default: null },
+    tokenVersion: { type: Number, default: 0 }
   },
   { timestamps: true }
 );

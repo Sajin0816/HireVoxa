@@ -63,27 +63,52 @@ export const protect = async (req, res, next) => {
       });
     }
 
-    // Live status revocation: if account was suspended after token issuance
+    // Live status revocation and tokenVersion session invalidation check
     if (getDbMode() === 'mongodb') {
       const { User } = await import('../models/User.js');
-      const liveUser = await User.findById(decoded.id).select('status').lean();
-      if (!liveUser || liveUser.status === 'suspended') {
+      const liveUser = await User.findById(decoded.id).select('status tokenVersion').lean();
+      if (!liveUser) {
+        return res.status(401).json({
+          success: false,
+          error: 'User account no longer exists.'
+        });
+      }
+      if (liveUser.status === 'suspended') {
         return res.status(403).json({
           success: false,
           error: 'Account suspended. Access denied.',
           message: 'Account suspended. Access denied.'
+        });
+      }
+      const userTokenVersion = liveUser.tokenVersion || 0;
+      const decodedVersion = decoded.tokenVersion || 0;
+      if (userTokenVersion > decodedVersion) {
+        return res.status(401).json({
+          success: false,
+          error: 'Session has been revoked due to a security update or password change. Please log in again.'
         });
       }
     } else {
       const liveUser = inMemoryStore.users?.find(u => u._id === decoded.id || u.id === decoded.id);
-      if (liveUser && liveUser.status === 'suspended') {
-        return res.status(403).json({
-          success: false,
-          error: 'Account suspended. Access denied.',
-          message: 'Account suspended. Access denied.'
-        });
+      if (liveUser) {
+        if (liveUser.status === 'suspended') {
+          return res.status(403).json({
+            success: false,
+            error: 'Account suspended. Access denied.',
+            message: 'Account suspended. Access denied.'
+          });
+        }
+        const userTokenVersion = liveUser.tokenVersion || 0;
+        const decodedVersion = decoded.tokenVersion || 0;
+        if (userTokenVersion > decodedVersion) {
+          return res.status(401).json({
+            success: false,
+            error: 'Session has been revoked due to a security update or password change. Please log in again.'
+          });
+        }
       }
     }
+
     req.user = decoded;
     // Normalize effective tenant companyId
     req.user.companyId = decoded.companyId || (decoded.role === 'company' ? decoded.id : undefined);

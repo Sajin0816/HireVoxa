@@ -4,6 +4,7 @@ import { Application } from '../models/Application.js';
 import { inMemoryStore } from '../services/inMemoryStore.js';
 import { createNotificationEvent } from './notificationController.js';
 import { sendInterviewInvitationEmail, sendInterviewStatusEmail } from '../services/emailService.js';
+import { recordAudit } from './adminController.js';
 
 export async function getAllInterviews(req, res, next) {
   try {
@@ -338,3 +339,120 @@ export async function deleteInterview(req, res, next) {
     next(error);
   }
 }
+
+/**
+ * Candidate-side response to interview invitation (Accept, Decline, or Request Reschedule).
+ */
+export async function respondToInterview(req, res, next) {
+  try {
+    const { id } = req.params;
+    const { action, notes = '', proposedDate = null } = req.body;
+    const candidateUserId = req.user?._id || req.user?.id;
+    const mode = getDbMode();
+
+    if (!['accept', 'decline', 'reschedule'].includes(action)) {
+      return res.status(400).json({
+        success: false,
+        message: 'Invalid action. Must be one of: accept, decline, reschedule.'
+      });
+    }
+
+    if (action === 'reschedule' && (!notes || !notes.trim())) {
+      return res.status(400).json({
+        success: false,
+        message: 'Please provide a reason when requesting to reschedule.'
+      });
+    }
+
+    let existing = null;
+    if (mode === 'in-memory-demo') {
+      existing = await inMemoryStore.findInterviewById(id);
+    } else {
+      existing = await Interview.findById(id);
+    }
+
+    if (!existing) {
+      return res.status(404).json({ success: false, message: 'Interview not found.' });
+    }
+
+    // Verify candidate identity
+    const isOwner = String(existing.candidateId) === String(candidateUserId) || req.user?.role === 'admin';
+    if (!isOwner) {
+      return res.status(403).json({
+        success: false,
+        message: 'Access denied: You are not authorized to respond to this interview.'
+      });
+    }
+
+    let updatedStatus = existing.status;
+    let candidateResponse = 'Pending';
+    let rescheduleRequest = existing.rescheduleRequest || { status: 'none' };
+
+    if (action === 'accept') {
+      updatedStatus = 'Confirmed';
+      candidateResponse = 'Accepted';
+      rescheduleRequest = { status: 'none' };
+    } else if (action === 'decline') {
+      updatedStatus = 'Cancelled';
+      candidateResponse = 'Declined';
+      rescheduleRequest = { status: 'none' };
+    } else if (action === 'reschedule') {
+      candidateResponse = 'Reschedule_Requested';
+      rescheduleRequest = {
+        requestedDate: proposedDate ? new Date(proposedDate) : null,
+        reason: notes.trim(),
+        requestedAt: new Date(),
+        status: 'pending'
+      };
+    }
+
+    const updates = {
+      status: updatedStatus,
+      candidateResponse,
+      candidateResponseNotes: notes.trim(),
+      rescheduleRequest
+    };
+
+    let updated = null;
+    if (mode === 'in-memory-demo') {
+      updated = await inMemoryStore.updateInterview(id, updates);
+    } else {
+      existing.status = updatedStatus;
+      existing.candidateResponse = candidateResponse;
+      existing.candidateResponseNotes = notes.trim();
+      existing.rescheduleRequest = rescheduleRequest;
+      await existing.save();
+      updated = existing.toObject ? existing.toObject() : existing;
+    }
+
+    // Notify Employer
+    const actionLabel = action === 'accept' ? 'ACCEPTED' : action === 'decline' ? 'DECLINED' : 'requested to RESCHEDULE';
+    createNotificationEvent({
+      recipientUserId: existing.companyId,
+      recipientRole: 'company',
+      companyId: existing.companyId,
+      type: 'INTERVIEW_UPDATED',
+      title: `Interview ${action === 'reschedule' ? 'Reschedule Request' : action === 'accept' ? 'Confirmed' : 'Declined'}`,
+      message: `${existing.candidateName} has ${actionLabel} the interview for "${existing.jobTitle}".${notes ? ` Notes: ${notes}` : ''}`,
+      link: '/app/interviews'
+    }).catch(err => console.error('[Notification error]', err.message));
+
+    // Audit log
+    await recordAudit(req, {
+      action: `INTERVIEW_${action.toUpperCase()}`,
+      targetType: 'Interview',
+      targetId: String(id),
+      outcome: 'SUCCESS',
+      metadata: { action, candidateName: existing.candidateName, jobTitle: existing.jobTitle, notes }
+    });
+
+    res.json({
+      success: true,
+      message: `Interview ${action === 'reschedule' ? 'reschedule requested' : action === 'accept' ? 'confirmed' : 'declined'} successfully.`,
+      interview: updated
+    });
+  } catch (error) {
+    next(error);
+  }
+}
+

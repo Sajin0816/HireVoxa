@@ -3,16 +3,20 @@ import { Link } from 'react-router-dom';
 import Button from '../components/common/Button';
 import FieldError from '../components/common/FieldError';
 import { isValidEmail, getInputErrorClass } from '../utils/validation';
-import { Mail, CheckCircle2, ArrowLeft } from 'lucide-react';
+import { Mail, CheckCircle2, ArrowLeft, Loader2, AlertCircle } from 'lucide-react';
+import { api } from '../services/api';
 
 export default function ForgotPasswordPage() {
   const [email, setEmail] = useState('');
   const [emailError, setEmailError] = useState('');
+  const [loading, setLoading] = useState(false);
+  const [apiError, setApiError] = useState('');
   const [submitted, setSubmitted] = useState(false);
   const emailInputRef = useRef(null);
 
-  const handleSubmit = (e) => {
+  const handleSubmit = async (e) => {
     e.preventDefault();
+    setApiError('');
     const trimmed = email.trim();
     if (!trimmed) {
       setEmailError('Please enter your work email.');
@@ -26,7 +30,16 @@ export default function ForgotPasswordPage() {
     }
 
     setEmailError('');
-    setSubmitted(true);
+    setLoading(true);
+
+    try {
+      await api.forgotPassword(trimmed);
+      setSubmitted(true);
+    } catch (err) {
+      setApiError(err.message || 'Unable to submit password reset request. Please try again.');
+    } finally {
+      setLoading(false);
+    }
   };
 
   return (
@@ -64,6 +77,13 @@ export default function ForgotPasswordPage() {
               </p>
             </div>
 
+            {apiError && (
+              <div className="mb-4 p-3 bg-[#EF4444]/15 border border-[#EF4444]/30 rounded-xl flex items-center gap-2 text-xs text-[#EF4444]">
+                <AlertCircle className="w-4 h-4 shrink-0" />
+                <span>{apiError}</span>
+              </div>
+            )}
+
             <form noValidate onSubmit={handleSubmit} className="space-y-4">
               <div>
                 <label htmlFor="reset-email" className="block text-xs font-medium text-[#A3A3A3] mb-1.5">Work Email</label>
@@ -77,6 +97,7 @@ export default function ForgotPasswordPage() {
                     onChange={(e) => {
                       setEmail(e.target.value);
                       if (emailError) setEmailError('');
+                      if (apiError) setApiError('');
                     }}
                     aria-invalid={!!emailError}
                     aria-describedby={emailError ? 'reset-email-error' : undefined}
@@ -89,7 +110,14 @@ export default function ForgotPasswordPage() {
                 <FieldError id="reset-email-error" error={emailError} />
               </div>
 
-              <Button type="submit" variant="primary" size="md" className="w-full font-semibold text-xs py-2.5">
+              <Button
+                type="submit"
+                variant="primary"
+                size="md"
+                disabled={loading}
+                className="w-full font-semibold text-xs py-2.5 inline-flex items-center justify-center gap-2"
+              >
+                {loading && <Loader2 className="w-4 h-4 animate-spin" />}
                 Send Reset Link
               </Button>
             </form>

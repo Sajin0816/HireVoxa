@@ -6,6 +6,10 @@ import LandingPage from './pages/LandingPage';
 import LoginPage from './pages/LoginPage';
 import RegisterPage from './pages/RegisterPage';
 import ForgotPasswordPage from './pages/ForgotPasswordPage';
+import ResetPasswordPage from './pages/ResetPasswordPage';
+import CompanyProfilePage from './pages/CompanyProfilePage';
+import CandidateSavedJobsPage from './pages/CandidateSavedJobsPage';
+import CandidateOnboardingPage from './pages/CandidateOnboardingPage';
 import DashboardLayout from './layouts/DashboardLayout';
 import DashboardPage from './pages/DashboardPage';
 import RecommendedPage from './pages/RecommendedPage';
@@ -86,9 +90,21 @@ export default function App() {
           <Route path="/login" element={<LoginPage />} />
           <Route path="/register" element={<RegisterPage />} />
           <Route path="/forgot-password" element={<ForgotPasswordPage />} />
+          <Route path="/reset-password" element={<ResetPasswordPage />} />
+          <Route path="/reset-password/:token" element={<ResetPasswordPage />} />
           <Route path="/accept-invitation" element={<AcceptInvitationPage />} />
           <Route path="/accept-invitation/:token" element={<AcceptInvitationPage />} />
           <Route path="/admin/accept-invitation" element={<AcceptInvitationPage />} />
+
+          {/* Dedicated Candidate Onboarding Wizard */}
+          <Route
+            path="/candidate/onboarding"
+            element={
+              <ProtectedRoute allowedRoles={['candidate']}>
+                <CandidateOnboardingPage />
+              </ProtectedRoute>
+            }
+          />
 
           {/* Authenticated Workspace Application Shell */}
           <Route
@@ -109,6 +125,7 @@ export default function App() {
             <Route path="messages" element={<MessagesPage />} />
             <Route path="payments" element={<PaymentsPage />} />
             <Route path="reports" element={<ReportsPage />} />
+            <Route path="company" element={<CompanyProfilePage />} />
             <Route path="settings" element={<SettingsPage />} />
           </Route>
 
@@ -125,6 +142,7 @@ export default function App() {
             <Route path="resume" element={<CandidateResumePage />} />
             <Route path="jobs" element={<CandidateJobsPage />} />
             <Route path="jobs/:jobId" element={<CandidateJobDetailPage />} />
+            <Route path="saved-jobs" element={<CandidateSavedJobsPage />} />
             <Route path="applications" element={<CandidateApplicationsPage />} />
             <Route path="applications/:id" element={<CandidateApplicationDetailPage />} />
             <Route path="messages" element={<MessagesPage />} />

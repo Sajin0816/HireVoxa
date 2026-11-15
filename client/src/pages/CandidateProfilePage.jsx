@@ -1,5 +1,5 @@
 import React, { useEffect, useState, useRef } from 'react';
-import { CheckCircle2, Save, UserRound } from 'lucide-react';
+import { CheckCircle2, Save, UserRound, Eye, Shield } from 'lucide-react';
 import { api } from '../services/api';
 import Button from '../components/common/Button';
 import FieldError from '../components/common/FieldError';
@@ -26,7 +26,8 @@ const emptyProfile = {
   portfolioUrl: '',
   githubUrl: '',
   linkedinUrl: '',
-  compensationExpectation: ''
+  compensationExpectation: '',
+  profileVisibility: 'Active'
 };
 
 export default function CandidateProfilePage() {
@@ -211,6 +212,46 @@ export default function CandidateProfilePage() {
             className="w-full resize-y rounded-xl border border-[#303030] bg-[#202020] px-3.5 py-2.5 text-sm leading-6 text-[#F5F5F5] outline-none focus:border-[#666666]"
           />
         </label>
+      </section>
+
+      <section className="rounded-2xl border border-[#303030] bg-[#1B1B1B] p-5 sm:p-6">
+        <div className="flex items-center gap-3 border-b border-[#303030] pb-5">
+          <Eye className="h-5 w-5 text-[#A3A3A3]" />
+          <div>
+            <h2 className="font-semibold">Profile Visibility & Privacy</h2>
+            <p className="text-xs text-[#777777]">Control how employers discover and view your talent profile.</p>
+          </div>
+        </div>
+
+        <div className="mt-5 grid gap-3 sm:grid-cols-3">
+          {[
+            { id: 'Active', title: 'Active (Recommended)', desc: 'Discoverable in employer candidate search and talent recommendations.' },
+            { id: 'Private', title: 'Private', desc: 'Hidden from search. Only companies you apply to can view your profile.' },
+            { id: 'Archived', title: 'Archived', desc: 'Dormant. Hidden from all public discovery and matching.' }
+          ].map((opt) => (
+            <label
+              key={opt.id}
+              className={`flex flex-col p-4 rounded-xl border cursor-pointer transition-colors ${
+                (profile.profileVisibility || 'Active') === opt.id
+                  ? 'border-[#10B981] bg-[#10B981]/10 text-[#F5F5F5]'
+                  : 'border-[#303030] bg-[#202020] text-[#A3A3A3] hover:border-[#404040]'
+              }`}
+            >
+              <div className="flex items-center justify-between mb-2">
+                <span className="font-semibold text-sm text-[#F5F5F5]">{opt.title}</span>
+                <input
+                  type="radio"
+                  name="profileVisibility"
+                  value={opt.id}
+                  checked={(profile.profileVisibility || 'Active') === opt.id}
+                  onChange={() => set('profileVisibility', opt.id)}
+                  className="w-4 h-4 accent-[#10B981]"
+                />
+              </div>
+              <p className="text-xs text-[#777777] leading-relaxed">{opt.desc}</p>
+            </label>
+          ))}
+        </div>
       </section>
 
       <section className="rounded-2xl border border-[#303030] bg-[#1B1B1B] p-5 sm:p-6">

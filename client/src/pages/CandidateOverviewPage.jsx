@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { ArrowRight, BriefcaseBusiness, FileText, UserRound, Calendar, Clock } from 'lucide-react';
+import { ArrowRight, BriefcaseBusiness, FileText, UserRound, Calendar, Clock, Sparkles } from 'lucide-react';
 import { api } from '../services/api';
 import Badge from '../components/common/Badge';
 
@@ -34,6 +34,28 @@ export default function CandidateOverviewPage() {
 
   return (
     <div className="space-y-8">
+      {!profile?.onboardingCompleted && (
+        <div className="p-4 sm:p-5 rounded-2xl bg-gradient-to-r from-emerald-950/40 via-[#16221c] to-[#121212] border border-emerald-500/30 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="flex items-center gap-3">
+            <div className="w-10 h-10 rounded-xl bg-emerald-500/20 text-emerald-400 flex items-center justify-center shrink-0">
+              <Sparkles className="w-5 h-5" />
+            </div>
+            <div>
+              <h3 className="text-sm font-bold text-white">Complete your candidate profile onboarding</h3>
+              <p className="text-xs text-[#A3A3A3] mt-0.5">
+                Set up your experience, skills, and privacy preferences to maximize matches with verified employers.
+              </p>
+            </div>
+          </div>
+          <Link
+            to="/candidate/onboarding"
+            className="inline-flex items-center justify-center gap-2 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold shrink-0 transition-colors shadow-sm"
+          >
+            Launch Stepper <ArrowRight className="w-3.5 h-3.5" />
+          </Link>
+        </div>
+      )}
+
       <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
         <div>
           <p className="text-xs uppercase tracking-[0.2em] text-[#777777]">Candidate workspace</p>

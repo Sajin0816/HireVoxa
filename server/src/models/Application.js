@@ -26,7 +26,8 @@ const applicationSchema = new mongoose.Schema(
       changedByRole: { type: String, default: 'company' },
       reason: { type: String, default: '' },
       internalNotes: { type: String, default: '' }
-    }]
+    }],
+    isDemoRecord: { type: Boolean, default: false }
   },
   { timestamps: true }
 );

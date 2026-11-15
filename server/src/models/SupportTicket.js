@@ -38,8 +38,18 @@ const supportTicketSchema = new mongoose.Schema(
         createdAt: { type: Date, default: Date.now }
       }
     ],
+    responses: [
+      {
+        authorId: { type: String, required: true },
+        authorName: { type: String, required: true },
+        authorRole: { type: String, required: true },
+        message: { type: String, required: true },
+        createdAt: { type: Date, default: Date.now }
+      }
+    ],
     resolutionSummary: { type: String, default: '' },
-    resolvedAt: { type: Date, default: null }
+    resolvedAt: { type: Date, default: null },
+    isDemoRecord: { type: Boolean, default: false }
   },
   { timestamps: true }
 );

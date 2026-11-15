@@ -21,6 +21,18 @@ const interviewSchema = new mongoose.Schema(
     },
     notes: { type: String, trim: true },
     interviewerName: { type: String, default: 'Hiring Team' },
+    candidateResponse: {
+      type: String,
+      enum: ['Pending', 'Accepted', 'Declined', 'Reschedule_Requested'],
+      default: 'Pending'
+    },
+    candidateResponseNotes: { type: String, trim: true, default: '' },
+    rescheduleRequest: {
+      requestedDate: { type: Date, default: null },
+      reason: { type: String, default: '' },
+      requestedAt: { type: Date, default: null },
+      status: { type: String, enum: ['none', 'pending', 'resolved'], default: 'none' }
+    },
     isDemoRecord: { type: Boolean, default: false }
   },
   { timestamps: true }

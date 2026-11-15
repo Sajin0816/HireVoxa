@@ -7,6 +7,10 @@ const companySchema = new mongoose.Schema(
     ownerId: { type: String, required: true, index: true },
     website: { type: String, trim: true },
     description: { type: String, trim: true },
+    industry: { type: String, trim: true, default: '' },
+    location: { type: String, trim: true, default: '' },
+    logo: { type: String, default: '' },
+    size: { type: String, trim: true, default: '' },
     authorizedMembers: [{ type: String }],
     verificationStatus: {
       type: String,

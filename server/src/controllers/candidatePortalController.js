@@ -13,7 +13,7 @@ const allowedFields = [
   'yearsOfExperience', 'seniority', 'availability', 'employmentPreference',
   'compensationExpectation', 'summary', 'portfolioUrl', 'githubUrl', 'linkedinUrl',
   'desiredRole', 'desiredEmploymentType', 'desiredCompensation', 'startDate',
-  'workExperience', 'education'
+  'workExperience', 'education', 'profileVisibility', 'onboardingCompleted'
 ];
 
 function profileCompleteness(profile) {
@@ -98,6 +98,7 @@ function buildProfileUpdates(body, current) {
   }
   if (updates.availability !== undefined && !['', 'Immediate', '2 Weeks', '1 Month', 'More than 1 Month'].includes(updates.availability)) throw Object.assign(new Error('Invalid availability.'), { status: 400 });
   if (updates.employmentPreference !== undefined && !['Any', 'Full-Time', 'Contract', 'Part-Time'].includes(updates.employmentPreference)) throw Object.assign(new Error('Invalid employment preference.'), { status: 400 });
+  if (updates.profileVisibility !== undefined && !['Active', 'Archived', 'Private'].includes(updates.profileVisibility)) throw Object.assign(new Error('profileVisibility must be Active, Archived, or Private.'), { status: 400 });
   return { ...(current.toObject ? current.toObject() : current), ...updates };
 }
 

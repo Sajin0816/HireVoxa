@@ -7,6 +7,7 @@ import {
   Users,
   CreditCard,
   Settings,
+  Building2,
   ChevronLeft,
   ChevronRight,
   ExternalLink,
@@ -15,15 +16,18 @@ import {
   MessageSquare,
   BarChart3,
   FileText,
-  LogOut
+  LogOut,
+  HelpCircle
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import LogoutModal from '../components/common/LogoutModal';
+import SupportModal from '../components/common/SupportModal';
 
 export default function Sidebar({ collapsed, setCollapsed, counts = {} }) {
   const { logout } = useAuth();
   const navigate = useNavigate();
   const [showLogoutModal, setShowLogoutModal] = useState(false);
+  const [showSupportModal, setShowSupportModal] = useState(false);
   const [isLoggingOut, setIsLoggingOut] = useState(false);
 
   const handleOpenLogout = () => {
@@ -72,6 +76,11 @@ export default function Sidebar({ collapsed, setCollapsed, counts = {} }) {
       path: '/app/talents',
       icon: Users,
       badge: counts.talents ? `${counts.talents}` : ''
+    },
+    {
+      name: 'Company',
+      path: '/app/company',
+      icon: Building2
     },
     {
       name: 'Payment',
@@ -188,6 +197,16 @@ export default function Sidebar({ collapsed, setCollapsed, counts = {} }) {
 
         {/* Footer Controls */}
         <div className="p-3 border-t border-[#303030] space-y-1.5">
+          <button
+            type="button"
+            onClick={() => setShowSupportModal(true)}
+            className="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium text-[#8E8E8E] hover:text-[#FFFFFF] hover:bg-[#171717] transition-colors cursor-pointer"
+            title={collapsed ? "Help & Support" : undefined}
+          >
+            <HelpCircle className="w-4 h-4 shrink-0 text-emerald-400" />
+            {!collapsed && <span>Help & Support</span>}
+          </button>
+
           <Link
             to="/"
             className="flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium text-[#8E8E8E] hover:text-[#FFFFFF] hover:bg-[#171717] transition-colors"
@@ -208,6 +227,12 @@ export default function Sidebar({ collapsed, setCollapsed, counts = {} }) {
           </button>
         </div>
       </aside>
+
+      {/* Support & Help Modal */}
+      <SupportModal
+        isOpen={showSupportModal}
+        onClose={() => setShowSupportModal(false)}
+      />
 
       {/* Global Logout Confirmation Modal */}
       <LogoutModal

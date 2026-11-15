@@ -451,7 +451,61 @@ export const api = {
       throw new Error(`Billing export failed: ${res.statusText}`);
     }
     return res.blob();
-  }
+  },
+
+  // User Settings & Profile
+  getUserSettings: () => request('/users/settings'),
+  updateUserSettings: (data) =>
+    request('/users/settings', {
+      method: 'PATCH',
+      body: JSON.stringify(data)
+    }),
+
+  // Company Profile
+  getMyCompany: () => request('/companies/my-company'),
+  updateMyCompany: (data) =>
+    request('/companies/my-company', {
+      method: 'PATCH',
+      body: JSON.stringify(data)
+    }),
+
+  // Password Recovery
+  forgotPassword: (email) =>
+    request('/auth/forgot-password', {
+      method: 'POST',
+      body: JSON.stringify({ email })
+    }),
+  resetPassword: (payload) =>
+    request('/auth/reset-password', {
+      method: 'POST',
+      body: JSON.stringify(payload)
+    }),
+
+  // Candidate Saved Jobs
+  getSavedJobs: () => request('/candidate/saved-jobs'),
+  saveJob: (jobId) =>
+    request(`/candidate/saved-jobs/${jobId}`, {
+      method: 'POST'
+    }),
+  removeSavedJob: (jobId) =>
+    request(`/candidate/saved-jobs/${jobId}`, {
+      method: 'DELETE'
+    }),
+
+  // Candidate Interview Responses
+  respondInterview: (id, payload) =>
+    request(`/interviews/${id}/respond`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload)
+    }),
+
+  // User-Facing Support System
+  getSupportTickets: () => request('/support/tickets'),
+  createSupportTicket: (payload) =>
+    request('/support/tickets', {
+      method: 'POST',
+      body: JSON.stringify(payload)
+    })
 };
 
 export { request as apiRequest };

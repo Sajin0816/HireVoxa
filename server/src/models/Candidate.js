@@ -69,6 +69,7 @@ const candidateSchema = new mongoose.Schema(
     avatarUrl: { type: String, trim: true },
     rating: { type: Number },
     completedProjects: { type: Number, default: 0 },
+    onboardingCompleted: { type: Boolean, default: false },
     isDemoRecord: { type: Boolean, default: false }
   },
   { timestamps: true }

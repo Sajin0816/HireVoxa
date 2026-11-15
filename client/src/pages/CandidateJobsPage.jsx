@@ -8,7 +8,9 @@ import {
   MapPin,
   RotateCcw,
   SlidersHorizontal,
-  Sparkles
+  Sparkles,
+  Bookmark,
+  BookmarkCheck
 } from 'lucide-react';
 import { api } from '../services/api';
 import Badge from '../components/common/Badge';
@@ -18,9 +20,41 @@ import { formatSalaryBadge, formatRelativeTime } from '../utils/salaryUtils';
 export default function CandidateJobsPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const [jobs, setJobs] = useState([]);
+  const [savedJobIds, setSavedJobIds] = useState(new Set());
   const [pagination, setPagination] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+
+  useEffect(() => {
+    api.getSavedJobs()
+      .then((res) => {
+        if (res.success && Array.isArray(res.data)) {
+          setSavedJobIds(new Set(res.data.map(d => d.jobId?._id || d.jobId?.id || d.jobId)));
+        }
+      })
+      .catch(() => {});
+  }, []);
+
+  const handleToggleSave = async (jobId, e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const isSaved = savedJobIds.has(jobId);
+    try {
+      if (isSaved) {
+        await api.removeSavedJob(jobId);
+        setSavedJobIds((prev) => {
+          const next = new Set(prev);
+          next.delete(jobId);
+          return next;
+        });
+      } else {
+        await api.saveJob(jobId);
+        setSavedJobIds((prev) => new Set(prev).add(jobId));
+      }
+    } catch (err) {
+      console.error('Failed to toggle save job:', err);
+    }
+  };
 
   // Extract filters from searchParams
   const filters = useMemo(() => {
@@ -248,9 +282,23 @@ export default function CandidateJobsPage() {
                       )}
                     </div>
 
-                    <div className="flex items-center gap-1.5 text-xs text-[#777777]">
-                      <Clock className="h-3 w-3" />
-                      <span>{relativeTime}</span>
+                    <div className="flex items-center gap-2">
+                      <div className="flex items-center gap-1.5 text-xs text-[#777777]">
+                        <Clock className="h-3 w-3" />
+                        <span>{relativeTime}</span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={(e) => handleToggleSave(job._id || job.id, e)}
+                        title={savedJobIds.has(job._id || job.id) ? "Remove bookmark" : "Save job"}
+                        className="p-1 rounded-md text-[#777777] hover:text-[#10B981] hover:bg-[#10B981]/10 transition-colors"
+                      >
+                        {savedJobIds.has(job._id || job.id) ? (
+                          <BookmarkCheck className="h-4 w-4 text-[#10B981]" />
+                        ) : (
+                          <Bookmark className="h-4 w-4" />
+                        )}
+                      </button>
                     </div>
                   </div>
 

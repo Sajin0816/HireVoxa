@@ -427,4 +427,39 @@ ${inviteUrl}
   };
 }
 
+export function passwordResetTemplate({ name, resetUrl, expiresHours = 1 }) {
+  const contentHtml = `
+    <h1>Reset Your GitNexus Password</h1>
+    <p>Hello${name ? ` ${name}` : ''},</p>
+    <p>We received a request to reset the password for your GitNexus account. Click the button below to choose a new, secure password.</p>
+    
+    <div class="highlight-box">
+      <div class="highlight-label">Security Notice</div>
+      <div class="highlight-val">This password reset link is valid for <strong>${expiresHours} hour</strong> and can only be used once. If you did not make this request, you can safely ignore this email; your password will remain unchanged.</div>
+    </div>
+
+    <div class="cta-container">
+      <a href="${resetUrl}" class="cta-btn">Reset Password</a>
+    </div>
+
+    <p style="font-size: 12px; color: #888888; margin-top: 24px;">
+      If the button above does not work, copy and paste this URL into your browser:<br>
+      <span style="color: #10B981; word-break: break-all;">${resetUrl}</span>
+    </p>
+  `;
+
+  return {
+    subject: 'Reset your GitNexus password',
+    html: baseLayout({
+      title: 'Reset your GitNexus password',
+      previewText: 'Password reset request for your GitNexus account',
+      contentHtml,
+      ctaText: 'Reset Password',
+      ctaUrl: resetUrl
+    }),
+    text: `Reset Your GitNexus Password\n\nHello${name ? ` ${name}` : ''},\n\nWe received a request to reset the password for your GitNexus account. Click or copy the following link to choose a new password:\n${resetUrl}\n\nThis link is valid for ${expiresHours} hour. If you did not make this request, you can safely ignore this email.\n\n— GitNexus Security`
+  };
+}
+
+
 

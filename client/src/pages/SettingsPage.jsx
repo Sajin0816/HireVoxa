@@ -1,12 +1,13 @@
-import React, { useState, useRef } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import FieldError from '../components/common/FieldError';
 import { isValidEmail, getInputErrorClass, focusFirstError } from '../utils/validation';
-import { Settings, Shield, Bell, User, CheckCircle2 } from 'lucide-react';
+import { Settings, Shield, Bell, User, CheckCircle2, AlertCircle, Lock, Loader2 } from 'lucide-react';
 import Button from '../components/common/Button';
 import { useAuth } from '../context/AuthContext';
+import { api } from '../services/api';
 
 export default function SettingsPage() {
-  const { user } = useAuth();
+  const { user, login } = useAuth();
   const [profile, setProfile] = useState({
     name: user?.name || '',
     email: user?.email || '',
@@ -20,29 +21,128 @@ export default function SettingsPage() {
     weeklyReport: false
   });
 
+  const [passwords, setPasswords] = useState({
+    currentPassword: '',
+    newPassword: '',
+    confirmPassword: ''
+  });
+
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
   const [savedNotice, setSavedNotice] = useState(false);
+  const [errorMessage, setErrorMessage] = useState('');
+  const [passwordNotice, setPasswordNotice] = useState(false);
   const [errors, setErrors] = useState({});
+
   const nameRef = useRef(null);
   const emailRef = useRef(null);
+  const currentPasswordRef = useRef(null);
+  const newPasswordRef = useRef(null);
 
-  const handleSave = (e) => {
+  useEffect(() => {
+    let isMounted = true;
+    api.getUserSettings()
+      .then((res) => {
+        if (!isMounted) return;
+        if (res.success && res.settings) {
+          setProfile({
+            name: res.settings.name || '',
+            email: res.settings.email || '',
+            company: res.settings.companyName || '',
+            role: res.settings.role || ''
+          });
+          if (res.settings.notificationPreferences) {
+            setNotifications({
+              newCandidates: res.settings.notificationPreferences.newCandidates ?? true,
+              interviewReminders: res.settings.notificationPreferences.interviewReminders ?? true,
+              weeklyReport: res.settings.notificationPreferences.weeklyReport ?? false
+            });
+          }
+        }
+      })
+      .catch((err) => {
+        if (isMounted) console.warn('[Settings load fallback]', err.message);
+      })
+      .finally(() => {
+        if (isMounted) setLoading(false);
+      });
+
+    return () => { isMounted = false; };
+  }, []);
+
+  const handleSaveProfile = async (e) => {
     e.preventDefault();
+    setErrorMessage('');
+    setSavedNotice(false);
+
     const errs = {};
     if (!profile.name?.trim()) {
       errs.name = 'Please enter your full name.';
-    }
-    if (!profile.email?.trim()) {
-      errs.email = 'Please enter your email address.';
-    } else if (!isValidEmail(profile.email)) {
-      errs.email = 'Please enter a valid email address.';
     }
     setErrors(errs);
     if (Object.keys(errs).length > 0) {
       focusFirstError(errs, { name: nameRef, email: emailRef });
       return;
     }
-    setSavedNotice(true);
-    setTimeout(() => setSavedNotice(false), 3000);
+
+    setSaving(true);
+    try {
+      const res = await api.updateUserSettings({
+        name: profile.name.trim(),
+        companyName: profile.company.trim(),
+        notificationPreferences: notifications
+      });
+
+      if (res.success) {
+        setSavedNotice(true);
+        setTimeout(() => setSavedNotice(false), 4000);
+      }
+    } catch (err) {
+      setErrorMessage(err.message || 'Failed to save settings.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handlePasswordChange = async (e) => {
+    e.preventDefault();
+    setErrorMessage('');
+    setPasswordNotice(false);
+
+    const errs = {};
+    if (!passwords.currentPassword) {
+      errs.currentPassword = 'Enter your current password.';
+    }
+    if (!passwords.newPassword || passwords.newPassword.length < 8) {
+      errs.newPassword = 'New password must be at least 8 characters long.';
+    }
+    if (passwords.newPassword !== passwords.confirmPassword) {
+      errs.confirmPassword = 'Passwords do not match.';
+    }
+
+    setErrors(errs);
+    if (Object.keys(errs).length > 0) {
+      focusFirstError(errs, { currentPassword: currentPasswordRef, newPassword: newPasswordRef });
+      return;
+    }
+
+    setSaving(true);
+    try {
+      const res = await api.updateUserSettings({
+        currentPassword: passwords.currentPassword,
+        newPassword: passwords.newPassword
+      });
+
+      if (res.success) {
+        setPasswordNotice(true);
+        setPasswords({ currentPassword: '', newPassword: '', confirmPassword: '' });
+        setTimeout(() => setPasswordNotice(false), 4000);
+      }
+    } catch (err) {
+      setErrorMessage(err.message || 'Failed to change password.');
+    } finally {
+      setSaving(false);
+    }
   };
 
   return (
@@ -61,7 +161,21 @@ export default function SettingsPage() {
       {savedNotice && (
         <div className="p-4 bg-[#10B981]/15 border border-[#10B981]/30 rounded-2xl flex items-center gap-2.5 text-sm text-[#10B981]">
           <CheckCircle2 className="w-5 h-5 shrink-0" />
-          <span>Workspace preferences saved successfully.</span>
+          <span>Workspace preferences saved successfully and persisted.</span>
+        </div>
+      )}
+
+      {passwordNotice && (
+        <div className="p-4 bg-[#10B981]/15 border border-[#10B981]/30 rounded-2xl flex items-center gap-2.5 text-sm text-[#10B981]">
+          <CheckCircle2 className="w-5 h-5 shrink-0" />
+          <span>Password changed successfully. Active sessions updated.</span>
+        </div>
+      )}
+
+      {errorMessage && (
+        <div className="p-4 bg-[#EF4444]/15 border border-[#EF4444]/30 rounded-2xl flex items-center gap-2.5 text-sm text-[#EF4444]">
+          <AlertCircle className="w-5 h-5 shrink-0" />
+          <span>{errorMessage}</span>
         </div>
       )}
 
@@ -72,7 +186,7 @@ export default function SettingsPage() {
           <span>Account Profile</span>
         </h3>
 
-        <form noValidate onSubmit={handleSave} className="space-y-5 max-w-2xl">
+        <form noValidate onSubmit={handleSaveProfile} className="space-y-5 max-w-2xl">
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-5">
             <div>
               <label htmlFor="settings-name" className="block text-sm font-medium text-[#D4D4D4] mb-2">Display Name</label>
@@ -102,19 +216,11 @@ export default function SettingsPage() {
                 ref={emailRef}
                 type="email"
                 value={profile.email}
-                onChange={(e) => {
-                  setProfile({ ...profile, email: e.target.value });
-                  if (errors.email) setErrors((prev) => ({ ...prev, email: '' }));
-                }}
-                aria-invalid={!!errors.email}
-                aria-describedby={errors.email ? 'settings-email-error' : undefined}
-                className={`w-full bg-[#202020] border ${getInputErrorClass(
-                  errors.email,
-                  'border-[#303030] focus:border-[#606060]',
-                  'border-[#EF4444]/60 focus:border-[#EF4444]'
-                )} rounded-xl px-4 py-2.5 text-sm text-[#F5F5F5] focus:outline-none transition-colors`}
+                readOnly
+                title="Account email address cannot be changed directly."
+                className="w-full bg-[#1A1A1A] border border-[#262626] rounded-xl px-4 py-2.5 text-sm text-[#777777] cursor-not-allowed"
               />
-              <FieldError id="settings-email-error" error={errors.email} />
+              <p className="text-[11px] text-[#777777] mt-1">Managed via authentication settings.</p>
             </div>
           </div>
 
@@ -129,18 +235,25 @@ export default function SettingsPage() {
               />
             </div>
             <div>
-              <label className="block text-sm font-medium text-[#D4D4D4] mb-2">Role / Department</label>
+              <label className="block text-sm font-medium text-[#D4D4D4] mb-2">Account Role</label>
               <input
                 type="text"
-                value={profile.role}
-                onChange={(e) => setProfile({ ...profile, role: e.target.value })}
-                className="w-full bg-[#202020] border border-[#303030] rounded-xl px-4 py-2.5 text-sm text-[#F5F5F5] focus:outline-none focus:border-[#606060] transition-colors"
+                value={profile.role?.toUpperCase() || 'COMPANY'}
+                readOnly
+                className="w-full bg-[#1A1A1A] border border-[#262626] rounded-xl px-4 py-2.5 text-sm text-[#777777] cursor-not-allowed"
               />
             </div>
           </div>
 
           <div className="pt-2">
-            <Button type="submit" variant="primary" size="md" className="font-semibold px-6 py-2.5 text-sm">
+            <Button
+              type="submit"
+              variant="primary"
+              size="md"
+              disabled={saving}
+              className="font-semibold px-6 py-2.5 text-sm inline-flex items-center gap-2"
+            >
+              {saving && <Loader2 className="w-4 h-4 animate-spin" />}
               Save Account Preferences
             </Button>
           </div>
@@ -163,7 +276,11 @@ export default function SettingsPage() {
             <input
               type="checkbox"
               checked={notifications.newCandidates}
-              onChange={(e) => setNotifications({ ...notifications, newCandidates: e.target.checked })}
+              onChange={(e) => {
+                const updated = { ...notifications, newCandidates: e.target.checked };
+                setNotifications(updated);
+                api.updateUserSettings({ notificationPreferences: updated }).catch(console.error);
+              }}
               className="w-4 h-4 accent-[#10B981]"
             />
           </label>
@@ -176,11 +293,107 @@ export default function SettingsPage() {
             <input
               type="checkbox"
               checked={notifications.interviewReminders}
-              onChange={(e) => setNotifications({ ...notifications, interviewReminders: e.target.checked })}
+              onChange={(e) => {
+                const updated = { ...notifications, interviewReminders: e.target.checked };
+                setNotifications(updated);
+                api.updateUserSettings({ notificationPreferences: updated }).catch(console.error);
+              }}
+              className="w-4 h-4 accent-[#10B981]"
+            />
+          </label>
+
+          <label className="flex items-center justify-between p-4 rounded-xl bg-[#202020] border border-[#303030] hover:border-[#404040] cursor-pointer transition-colors">
+            <div>
+              <p className="font-semibold text-sm text-[#F5F5F5]">Weekly Recruitment Digest</p>
+              <p className="text-[#A3A3A3] text-xs mt-0.5">Summary of applications, interviews, and candidate activity</p>
+            </div>
+            <input
+              type="checkbox"
+              checked={notifications.weeklyReport}
+              onChange={(e) => {
+                const updated = { ...notifications, weeklyReport: e.target.checked };
+                setNotifications(updated);
+                api.updateUserSettings({ notificationPreferences: updated }).catch(console.error);
+              }}
               className="w-4 h-4 accent-[#10B981]"
             />
           </label>
         </div>
+      </div>
+
+      {/* Security & Password Change */}
+      <div className="bg-[#171717] border border-[#303030] rounded-2xl p-7 shadow-lg">
+        <h3 className="text-lg font-bold text-[#F5F5F5] mb-5 flex items-center gap-2.5">
+          <Lock className="w-5 h-5 text-[#F5F5F5]" />
+          <span>Security & Password</span>
+        </h3>
+
+        <form noValidate onSubmit={handlePasswordChange} className="space-y-4 max-w-2xl">
+          <div>
+            <label className="block text-sm font-medium text-[#D4D4D4] mb-2">Current Password</label>
+            <input
+              ref={currentPasswordRef}
+              type="password"
+              value={passwords.currentPassword}
+              onChange={(e) => setPasswords({ ...passwords, currentPassword: e.target.value })}
+              className={`w-full bg-[#202020] border ${getInputErrorClass(
+                errors.currentPassword,
+                'border-[#303030] focus:border-[#606060]',
+                'border-[#EF4444]/60 focus:border-[#EF4444]'
+              )} rounded-xl px-4 py-2.5 text-sm text-[#F5F5F5] focus:outline-none transition-colors`}
+              placeholder="••••••••••••"
+            />
+            <FieldError error={errors.currentPassword} />
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-5">
+            <div>
+              <label className="block text-sm font-medium text-[#D4D4D4] mb-2">New Password</label>
+              <input
+                ref={newPasswordRef}
+                type="password"
+                value={passwords.newPassword}
+                onChange={(e) => setPasswords({ ...passwords, newPassword: e.target.value })}
+                className={`w-full bg-[#202020] border ${getInputErrorClass(
+                  errors.newPassword,
+                  'border-[#303030] focus:border-[#606060]',
+                  'border-[#EF4444]/60 focus:border-[#EF4444]'
+                )} rounded-xl px-4 py-2.5 text-sm text-[#F5F5F5] focus:outline-none transition-colors`}
+                placeholder="At least 8 characters"
+              />
+              <FieldError error={errors.newPassword} />
+            </div>
+
+            <div>
+              <label className="block text-sm font-medium text-[#D4D4D4] mb-2">Confirm New Password</label>
+              <input
+                type="password"
+                value={passwords.confirmPassword}
+                onChange={(e) => setPasswords({ ...passwords, confirmPassword: e.target.value })}
+                className={`w-full bg-[#202020] border ${getInputErrorClass(
+                  errors.confirmPassword,
+                  'border-[#303030] focus:border-[#606060]',
+                  'border-[#EF4444]/60 focus:border-[#EF4444]'
+                )} rounded-xl px-4 py-2.5 text-sm text-[#F5F5F5] focus:outline-none transition-colors`}
+                placeholder="Confirm new password"
+              />
+              <FieldError error={errors.confirmPassword} />
+            </div>
+          </div>
+
+          <div className="pt-2">
+            <Button
+              type="submit"
+              variant="secondary"
+              size="md"
+              disabled={saving}
+              className="font-semibold px-6 py-2.5 text-sm inline-flex items-center gap-2"
+            >
+              {saving && <Loader2 className="w-4 h-4 animate-spin" />}
+              Update Password
+            </Button>
+          </div>
+        </form>
       </div>
     </div>
   );

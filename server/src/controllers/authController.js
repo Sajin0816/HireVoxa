@@ -5,10 +5,11 @@ import { User } from '../models/User.js';
 import { Company } from '../models/Company.js';
 import { AdminInvitation } from '../models/AdminInvitation.js';
 import { inMemoryStore, defaultUsers } from '../services/inMemoryStore.js';
-import { getDbMode, isDemoModeAllowed } from '../config/db.js';
+import { getDbMode, getDbName, isDemoModeAllowed } from '../config/db.js';
 import { Candidate } from '../models/Candidate.js';
 import { isValidEmail } from '../utils/securityUtils.js';
-import { sendWelcomeEmail } from '../services/emailService.js';
+import { sendWelcomeEmail, sendPasswordResetEmail } from '../services/emailService.js';
+import { resolveFrontendBaseUrl, isEmailConfigured } from '../config/email.js';
 import { ADMIN_ROLES, normalizeAdminRole } from '../config/permissions.js';
 
 export const normalizeEmail = (val) => (typeof val === 'string' ? val.trim().toLowerCase() : '');
@@ -58,7 +59,8 @@ const generateToken = (user) => {
       status: user.status || 'active',
       name: user.name,
       companyName: user.companyName,
-      companyId: effectiveCompanyId
+      companyId: effectiveCompanyId,
+      tokenVersion: user.tokenVersion || 0
     },
     secret,
     { expiresIn: effectiveExpiresIn }
@@ -555,4 +557,147 @@ export const acceptInvitation = async (req, res, next) => {
     next(err);
   }
 };
+
+/**
+ * Initiates secure password reset workflow.
+ * Always returns a generic confirmation message to prevent account enumeration.
+ */
+export const forgotPassword = async (req, res, next) => {
+  try {
+    const { email } = req.body;
+    if (!email || !isValidEmail(email)) {
+      return res.status(400).json({ success: false, message: 'Please provide a valid email address.' });
+    }
+
+    const normalized = normalizeEmail(email);
+    const mode = getDbMode();
+
+    let user = null;
+    if (mode === 'in-memory-demo') {
+      user = inMemoryStore.users?.find(u => normalizeEmail(u.email) === normalized);
+    } else {
+      user = await User.findOne({ email: normalized });
+    }
+
+    // Always return generic success message to prevent user enumeration attacks
+    const genericResponse = {
+      success: true,
+      message: 'If an account with that email exists, password reset instructions have been sent.'
+    };
+
+    if (!user || user.status === 'suspended') {
+      return res.status(200).json(genericResponse);
+    }
+
+    const rawToken = crypto.randomBytes(32).toString('hex');
+    const tokenHash = crypto.createHash('sha256').update(rawToken).digest('hex');
+    const expiresAt = new Date(Date.now() + 60 * 60 * 1000); // 1 hour
+
+    if (mode === 'in-memory-demo') {
+      user.resetPasswordToken = tokenHash;
+      user.resetPasswordExpires = expiresAt;
+    } else {
+      user.resetPasswordToken = tokenHash;
+      user.resetPasswordExpires = expiresAt;
+      await user.save();
+    }
+
+    const frontendBase = resolveFrontendBaseUrl();
+    const resetUrl = `${frontendBase}/reset-password#token=${rawToken}`;
+
+    // QA local outbox write
+    const isVercel = Boolean(process.env.VERCEL || process.env.VERCEL_ENV || process.env.VERCEL_URL || process.env.VERCEL_BRANCH_URL);
+    if (!isVercel && process.env.NODE_ENV !== 'production' && process.env.QA_LOCAL_OUTBOX === 'true') {
+      const activeDb = getDbName();
+      if (activeDb !== 'hirevoxa') {
+        try {
+          const fs = await import('fs');
+          const path = await import('path');
+          const outboxDir = path.resolve(process.cwd(), 'scratch');
+          if (!fs.existsSync(outboxDir)) fs.mkdirSync(outboxDir, { recursive: true });
+          const outboxPath = path.join(outboxDir, 'qa_email_outbox.json');
+          const existingOutbox = fs.existsSync(outboxPath) ? JSON.parse(fs.readFileSync(outboxPath, 'utf8')) : [];
+          existingOutbox.push({
+            type: 'PASSWORD_RESET',
+            to: normalized,
+            resetUrl,
+            rawToken,
+            createdAt: new Date().toISOString()
+          });
+          fs.writeFileSync(outboxPath, JSON.stringify(existingOutbox, null, 2));
+        } catch (e) {
+          console.warn('[QA Outbox Error]', e.message);
+        }
+      }
+    }
+
+    if (isEmailConfigured()) {
+      sendPasswordResetEmail({
+        email: normalized,
+        name: user.name,
+        resetUrl,
+        expiresHours: 1
+      }).catch(err => console.error('[Password Reset Email Error]', err.message));
+    }
+
+    return res.status(200).json(genericResponse);
+  } catch (err) {
+    next(err);
+  }
+};
+
+/**
+ * Consumes one-time password reset token and sets new password.
+ */
+export const resetPassword = async (req, res, next) => {
+  try {
+    const { token, password } = req.body;
+    if (!token || typeof token !== 'string') {
+      return res.status(400).json({ success: false, message: 'Password reset token is required.' });
+    }
+    if (!password || typeof password !== 'string' || password.length < 8) {
+      return res.status(400).json({ success: false, message: 'Password must be at least 8 characters long.' });
+    }
+
+    const tokenHash = crypto.createHash('sha256').update(token.trim()).digest('hex');
+    const mode = getDbMode();
+
+    let user = null;
+    if (mode === 'in-memory-demo') {
+      user = inMemoryStore.users?.find(
+        u => u.resetPasswordToken === tokenHash && u.resetPasswordExpires && new Date(u.resetPasswordExpires) > new Date()
+      );
+      if (!user) {
+        return res.status(400).json({ success: false, message: 'Invalid or expired password reset token.' });
+      }
+      user.password = await bcrypt.hash(password, 10);
+      user.resetPasswordToken = null;
+      user.resetPasswordExpires = null;
+      user.tokenVersion = (user.tokenVersion || 0) + 1;
+    } else {
+      user = await User.findOne({
+        resetPasswordToken: tokenHash,
+        resetPasswordExpires: { $gt: new Date() }
+      });
+
+      if (!user) {
+        return res.status(400).json({ success: false, message: 'Invalid or expired password reset token.' });
+      }
+
+      user.password = password; // Hashed by pre-save hook
+      user.resetPasswordToken = null;
+      user.resetPasswordExpires = null;
+      user.tokenVersion = (user.tokenVersion || 0) + 1; // Invalidate all prior sessions!
+      await user.save();
+    }
+
+    return res.status(200).json({
+      success: true,
+      message: 'Password reset successfully. You may now sign in with your new password.'
+    });
+  } catch (err) {
+    next(err);
+  }
+};
+
 

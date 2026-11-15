@@ -23,7 +23,8 @@ import {
   interviewInvitationTemplate,
   interviewStatusNotificationTemplate,
   applicationStatusChangeTemplate,
-  adminInvitationTemplate
+  adminInvitationTemplate,
+  passwordResetTemplate
 } from './emailTemplates.js';
 
 import { getDbMode } from '../config/db.js';
@@ -582,5 +583,31 @@ export async function sendAdminInvitationEmail({ email, role, inviteUrl, inviter
     return null;
   }
 }
+
+/**
+ * Dispatches password reset email with secure one-time reset link.
+ */
+export async function sendPasswordResetEmail({ email, name, resetUrl, expiresHours = 1 }) {
+  try {
+    const template = passwordResetTemplate({
+      name,
+      resetUrl,
+      expiresHours
+    });
+
+    return await sendTransactionalEmail({
+      to: email,
+      subject: template.subject,
+      html: template.html,
+      text: template.text,
+      eventType: 'PASSWORD_RESET',
+      entityId: `${email}:${Date.now()}`
+    });
+  } catch (err) {
+    console.error('[EmailService] Error dispatching password reset email:', err.message);
+    return null;
+  }
+}
+
 
 
