@@ -1,5 +1,5 @@
 import crypto from 'crypto';
-import { getDbMode, isDemoModeAllowed } from '../config/db.js';
+import { getDbMode, isDemoModeAllowed, getDbName } from '../config/db.js';
 import { User } from '../models/User.js';
 import { Company } from '../models/Company.js';
 import { Job } from '../models/Job.js';
@@ -1165,6 +1165,7 @@ export async function exportReportCsv(req, res, next) {
 export async function inviteTeamMember(req, res, next) {
   try {
     const { email, role, inviterPassword } = req.body;
+    const adminId = req.user?._id || req.user?.id;
 
     if (!email || typeof email !== 'string') {
       return res.status(400).json({ success: false, message: 'Valid email address is required.' });

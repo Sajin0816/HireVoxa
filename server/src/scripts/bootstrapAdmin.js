@@ -18,7 +18,7 @@
  */
 
 import readline from 'readline';
-import { connectDB, disconnectDB, getDbMode, getDbName } from '../config/db.js';
+import { connectDB, disconnectDB, getDbMode, getDbName, resolveDbName } from '../config/db.js';
 import { User } from '../models/User.js';
 import { AuditLog } from '../models/AuditLog.js';
 import { inMemoryStore } from '../services/inMemoryStore.js';
@@ -95,7 +95,7 @@ function promptHidden(query) {
 }
 
 export async function runBootstrap(customArgs = null) {
-  console.log('=== HIREVOXA SECURE PLATFORM SUPER ADMIN BOOTSTRAP ===');
+  console.log('=== GITNEXUS SECURE PLATFORM SUPER ADMIN BOOTSTRAP ===');
   const args = customArgs || parseArgs();
 
   // Reject --password on command line for security
@@ -133,12 +133,14 @@ export async function runBootstrap(customArgs = null) {
   const dbName = getDbName();
   console.log(`[Bootstrap] Connected to database: ${dbName} (Mode: ${mode})`);
 
-  // Guard against accidental execution on production database: strictly prohibited in ANY environment
-  if (dbName === 'hirevoxa') {
-    console.error("FATAL ERROR: Bootstrap execution against production database 'hirevoxa' is strictly prohibited.");
+  // Guard against accidental execution on production database: requires explicit operator flag
+  const targetDb = dbName !== 'none' ? dbName : resolveDbName();
+  if (targetDb === 'hirevoxa' && process.env.ALLOW_PRODUCTION_BOOTSTRAP !== 'true') {
+    console.error("FATAL ERROR: Bootstrap execution against production database 'hirevoxa' is blocked by default safety policy.");
+    console.error("To authorize execution on production, set ALLOW_PRODUCTION_BOOTSTRAP=true in your environment.");
     await disconnectDB();
     if (!customArgs) process.exit(1);
-    throw new Error('Production bootstrap prohibited');
+    throw new Error('Production bootstrap prohibited without explicit authorization');
   }
 
   try {
@@ -194,8 +196,27 @@ export async function runBootstrap(customArgs = null) {
             role: 'admin',
             adminRole: ADMIN_ROLES.SUPER_ADMIN,
             status: 'active',
-            companyName: 'Hirevoxa Ops',
+            companyName: 'GitNexus Ops',
             companyId: ''
+          });
+        }
+
+        // Strict Single-Super-Admin Invariant: If an existing Super Admin is being replaced by a different email,
+        // suspend and demote the former Super Admin to maintain strictly ONE active Super Admin.
+        if (existingSuperAdmin && String(existingSuperAdmin._id) !== String(targetUser._id)) {
+          existingSuperAdmin.status = 'suspended';
+          existingSuperAdmin.adminRole = ADMIN_ROLES.OPERATIONS_ADMIN;
+          await existingSuperAdmin.save();
+          await AuditLog.create({
+            actorId: 'CLI_BOOTSTRAP_RECOVERY',
+            actorEmail: email,
+            actorRole: ADMIN_ROLES.SUPER_ADMIN,
+            action: 'ADMIN_STATUS_UPDATED',
+            targetType: 'User',
+            targetId: String(existingSuperAdmin._id),
+            outcome: 'success',
+            reason: 'Previous Super Admin demoted and suspended during emergency recovery takeover.',
+            details: { previousSuperAdmin: existingSuperAdmin.email, replacedBy: email }
           });
         }
 
@@ -233,7 +254,7 @@ export async function runBootstrap(customArgs = null) {
             role: 'admin',
             adminRole: ADMIN_ROLES.SUPER_ADMIN,
             status: 'active',
-            companyName: 'Hirevoxa Ops',
+            companyName: 'GitNexus Ops',
             companyId: ''
           });
         }

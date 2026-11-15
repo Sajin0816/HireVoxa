@@ -82,5 +82,25 @@ describe('Super Admin Bootstrap & Recovery Hardening Test', () => {
       await disconnectDB();
     }
   });
+
+  test('4. Production database hirevoxa is blocked by default safety policy without ALLOW_PRODUCTION_BOOTSTRAP', async () => {
+    delete process.env.ALLOW_PRODUCTION_BOOTSTRAP;
+    process.env.BOOTSTRAP_ADMIN_PASSWORD = 'StrongPass#QA2026!';
+    process.env.MONGODB_DB_NAME = 'hirevoxa';
+
+    try {
+      await assert.rejects(async () => {
+        await runBootstrap({
+          email: 'admin.prod@example.com',
+          name: 'Production Admin Attempt'
+        });
+      }, /Production bootstrap prohibited without explicit authorization/i);
+    } finally {
+      delete process.env.BOOTSTRAP_ADMIN_PASSWORD;
+      delete process.env.ALLOW_PRODUCTION_BOOTSTRAP;
+      process.env.MONGODB_DB_NAME = 'hirevoxa_qa';
+    }
+  });
 });
+
 
