@@ -402,17 +402,113 @@ export const demoLogin = async (req, res, next) => {
  * - Rejects if email is already an employer or candidate account
  * - Sets password and activates administrator account
  */
+/**
+ * Validates an admin invitation token without consuming it.
+ * Returns safe invitation metadata (email, role, expiresAt) if valid.
+ */
+export const validateInvitation = async (req, res, next) => {
+  res.set('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+  res.set('Pragma', 'no-cache');
+  res.set('Expires', '0');
+  try {
+    const rawToken = req.body?.token || req.query?.token;
+    if (!rawToken || typeof rawToken !== 'string' || !rawToken.trim()) {
+      return res.status(400).json({
+        success: false,
+        valid: false,
+        message: 'Invalid or expired invitation link.'
+      });
+    }
+
+    const tokenHash = crypto.createHash('sha256').update(rawToken.trim()).digest('hex');
+    const mode = getDbMode();
+    let invitation = null;
+
+    if (mode === 'in-memory-demo') {
+      invitation = await inMemoryStore.findAdminInvitationByHash(tokenHash);
+    } else {
+      invitation = await AdminInvitation.findOne({ tokenHash }).select('-tokenHash').lean();
+    }
+
+    if (!invitation) {
+      return res.status(400).json({
+        success: false,
+        valid: false,
+        message: 'Invalid or expired invitation link.'
+      });
+    }
+
+    if (invitation.status === 'accepted') {
+      return res.status(400).json({
+        success: false,
+        valid: false,
+        status: 'accepted',
+        message: 'This invitation has already been used.'
+      });
+    }
+
+    if (invitation.status === 'revoked') {
+      return res.status(400).json({
+        success: false,
+        valid: false,
+        status: 'revoked',
+        message: 'This invitation has been revoked.'
+      });
+    }
+
+    const now = new Date();
+    if (invitation.status === 'expired' || new Date(invitation.expiresAt) <= now) {
+      if (mode === 'mongodb' && invitation.status === 'pending') {
+        await AdminInvitation.updateOne({ _id: invitation._id, status: 'pending' }, { $set: { status: 'expired' } });
+      }
+      return res.status(400).json({
+        success: false,
+        valid: false,
+        status: 'expired',
+        message: 'This invitation has expired.'
+      });
+    }
+
+    if (invitation.status !== 'pending' && invitation.status !== 'delivered') {
+      return res.status(400).json({
+        success: false,
+        valid: false,
+        message: 'Invalid or expired invitation link.'
+      });
+    }
+
+    return res.status(200).json({
+      success: true,
+      valid: true,
+      invitation: {
+        email: invitation.email,
+        role: invitation.role,
+        expiresAt: invitation.expiresAt
+      }
+    });
+  } catch (err) {
+    next(err);
+  }
+};
+
 export const acceptInvitation = async (req, res, next) => {
   res.set('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
   res.set('Pragma', 'no-cache');
   res.set('Expires', '0');
   try {
-    const { token, name, password } = req.body;
+    const { token, name, password, confirmPassword } = req.body;
 
     if (!token || !password) {
       return res.status(400).json({
         success: false,
         error: 'Invalid or expired invitation token.'
+      });
+    }
+
+    if (confirmPassword !== undefined && password !== confirmPassword) {
+      return res.status(400).json({
+        success: false,
+        error: 'Passwords do not match.'
       });
     }
 
@@ -433,7 +529,7 @@ export const acceptInvitation = async (req, res, next) => {
 
     if (mode === 'in-memory-demo') {
       const match = await inMemoryStore.findAdminInvitationByHash(tokenHash);
-      if (match && match.status === 'pending' && new Date(match.expiresAt) > now) {
+      if (match && (match.status === 'pending' || match.status === 'delivered') && new Date(match.expiresAt) > now) {
         match.status = 'accepted';
         match.acceptedAt = now;
         invitation = match;
@@ -442,7 +538,7 @@ export const acceptInvitation = async (req, res, next) => {
       invitation = await AdminInvitation.findOneAndUpdate(
         {
           tokenHash,
-          status: 'pending',
+          status: { $in: ['pending', 'delivered'] },
           expiresAt: { $gt: now }
         },
         {

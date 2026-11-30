@@ -108,3 +108,17 @@ export const resetPasswordRateLimiter = createMongoRateLimiter({
   windowMs: 15 * 60 * 1000,
   message: 'Too many password resets submitted from this address. Please wait 15 minutes before retrying.'
 });
+
+export const invitationValidateRateLimiter = createMongoRateLimiter({
+  prefix: 'inv_validate',
+  max: 30,
+  windowMs: 15 * 60 * 1000,
+  message: 'Too many invitation validation requests. Please wait 15 minutes before retrying.'
+});
+
+export const invitationAcceptRateLimiter = createMongoRateLimiter({
+  prefix: 'inv_accept',
+  max: 10,
+  windowMs: 15 * 60 * 1000,
+  message: 'Too many invitation activation attempts. Please wait 15 minutes before retrying.'
+});

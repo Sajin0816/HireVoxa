@@ -71,8 +71,7 @@ describe('Admin Invitations, Email Delivery Honesty & Role Revocation Suite', ()
     assert.equal(res.body.success, false);
   });
 
-  test('3. Team invitation creation with unconfigured provider returns honest blocked delivery status', async () => {
-    // Delete any test flags temporarily to simulate unconfigured email
+  test('3. Invitation creation works without any email API credentials and returns 24h inviteUrl', async () => {
     const prevTransport = process.env.EMAIL_TEST_TRANSPORT;
     const prevApiKey = process.env.RESEND_API_KEY;
     const prevSmtp = process.env.SMTP_HOST;
@@ -82,7 +81,7 @@ describe('Admin Invitations, Email Delivery Honesty & Role Revocation Suite', ()
 
     try {
       const res = await request(app)
-        .post('/api/admin/team/invite')
+        .post('/api/admin/invitations')
         .set('Authorization', `Bearer ${primaryOwnerToken}`)
         .send({
           email: 'newadmin-unconf@example.com',
@@ -91,11 +90,16 @@ describe('Admin Invitations, Email Delivery Honesty & Role Revocation Suite', ()
 
       assert.equal(res.status, 201);
       assert.equal(res.body.success, true);
-      assert.equal(res.body.deliveryStatus, 'blocked');
-      assert.ok(res.body.message.includes('invitation NOT delivered'));
+      assert.ok(res.body.inviteUrl, 'inviteUrl must be returned');
+      assert.match(res.body.inviteUrl, /\/admin\/accept-invitation\?token=[a-f0-9]{64}/);
       assert.ok(res.body.invitation);
       assert.equal(res.body.invitation.status, 'pending');
-      assert.equal(res.body.invitation.deliveryStatus, 'blocked');
+      assert.equal(res.body.invitation.tokenHash, undefined);
+
+      // Verify 24-hour expiration window
+      const expiresAtMs = new Date(res.body.invitation.expiresAt).getTime();
+      const diffHours = (expiresAtMs - Date.now()) / (1000 * 60 * 60);
+      assert.ok(diffHours > 23.5 && diffHours <= 24.1, `Expected ~24h expiration, got ${diffHours}`);
     } finally {
       if (prevTransport) process.env.EMAIL_TEST_TRANSPORT = prevTransport;
       if (prevApiKey) process.env.RESEND_API_KEY = prevApiKey;
@@ -103,39 +107,40 @@ describe('Admin Invitations, Email Delivery Honesty & Role Revocation Suite', ()
     }
   });
 
-  test('4. Resending team invitation with unconfigured provider preserves blocked delivery and updates token', async () => {
-    const prevTransport = process.env.EMAIL_TEST_TRANSPORT;
-    delete process.env.EMAIL_TEST_TRANSPORT;
+  test('4. Generating a replacement invitation link rotates token and returns a new inviteUrl', async () => {
+    const inviteRes = await request(app)
+      .post('/api/admin/invitations')
+      .set('Authorization', `Bearer ${primaryOwnerToken}`)
+      .send({
+        email: 'resend-test@example.com',
+        role: ADMIN_ROLES.RECRUITER
+      });
 
-    try {
-      const inviteRes = await request(app)
-        .post('/api/admin/team/invite')
-        .set('Authorization', `Bearer ${primaryOwnerToken}`)
-        .send({
-          email: 'resend-test@example.com',
-          role: ADMIN_ROLES.RECRUITER
-        });
+    assert.equal(inviteRes.status, 201);
+    const inviteId = inviteRes.body.invitation.id;
+    const oldUrl = inviteRes.body.inviteUrl;
 
-      assert.equal(inviteRes.status, 201);
-      const inviteId = inviteRes.body.invitation.id;
+    const replaceRes = await request(app)
+      .post(`/api/admin/invitations/${inviteId}/replace`)
+      .set('Authorization', `Bearer ${primaryOwnerToken}`);
 
-      const resendRes = await request(app)
-        .post(`/api/admin/team/invitations/${inviteId}/resend`)
-        .set('Authorization', `Bearer ${primaryOwnerToken}`);
+    assert.equal(replaceRes.status, 200);
+    assert.equal(replaceRes.body.success, true);
+    assert.ok(replaceRes.body.inviteUrl);
+    assert.notEqual(replaceRes.body.inviteUrl, oldUrl);
+    assert.equal(replaceRes.body.invitation.status, 'pending');
 
-      assert.equal(resendRes.status, 200);
-      assert.equal(resendRes.body.success, true);
-      assert.equal(resendRes.body.deliveryStatus, 'blocked');
-      assert.ok(resendRes.body.message.includes('NOT delivered'));
-      assert.equal(resendRes.body.invitation.deliveryStatus, 'blocked');
-    } finally {
-      if (prevTransport) process.env.EMAIL_TEST_TRANSPORT = prevTransport;
-    }
+    // Old token must now be invalid
+    const oldToken = new URL(oldUrl).searchParams.get('token');
+    const oldValidateRes = await request(app)
+      .post('/api/admin/invitations/validate')
+      .send({ token: oldToken });
+    assert.equal(oldValidateRes.status, 400);
   });
 
-  test('5. Revoking a pending invitation marks it revoked', async () => {
+  test('5. Revoking a pending invitation marks it revoked and rejects validation', async () => {
     const inviteRes = await request(app)
-      .post('/api/admin/team/invite')
+      .post('/api/admin/invitations')
       .set('Authorization', `Bearer ${primaryOwnerToken}`)
       .send({
         email: 'to-revoke@example.com',
@@ -144,48 +149,59 @@ describe('Admin Invitations, Email Delivery Honesty & Role Revocation Suite', ()
 
     assert.equal(inviteRes.status, 201);
     const inviteId = inviteRes.body.invitation.id;
+    const rawToken = new URL(inviteRes.body.inviteUrl).searchParams.get('token');
 
     const revokeRes = await request(app)
-      .delete(`/api/admin/team/invitations/${inviteId}`)
+      .post(`/api/admin/invitations/${inviteId}/revoke`)
       .set('Authorization', `Bearer ${primaryOwnerToken}`);
 
     assert.equal(revokeRes.status, 200);
     assert.equal(revokeRes.body.success, true);
     assert.equal(revokeRes.body.message, 'Invitation successfully revoked.');
 
-    // Confirm it is no longer pending
-    const resendAttempt = await request(app)
-      .post(`/api/admin/team/invitations/${inviteId}/resend`)
+    // Validate rejected for revoked token
+    const validateRes = await request(app)
+      .post('/api/admin/invitations/validate')
+      .send({ token: rawToken });
+    assert.equal(validateRes.status, 400);
+    assert.equal(validateRes.body.valid, false);
+
+    // Confirm it cannot be replaced once revoked
+    const replaceAttempt = await request(app)
+      .post(`/api/admin/invitations/${inviteId}/replace`)
       .set('Authorization', `Bearer ${primaryOwnerToken}`);
 
-    assert.equal(resendAttempt.status, 400);
+    assert.equal(replaceAttempt.status, 400);
   });
 
-  test('6. Team invitation with active test transport delivers email successfully', async () => {
-    process.env.EMAIL_TEST_TRANSPORT = 'true';
+  test('6. Duplicate active invitations and existing admin emails are rejected; invalid emails rejected', async () => {
+    // Invalid email
+    const badEmail = await request(app)
+      .post('/api/admin/invitations')
+      .set('Authorization', `Bearer ${primaryOwnerToken}`)
+      .send({ email: 'not-an-email', role: ADMIN_ROLES.ANALYST });
+    assert.equal(badEmail.status, 400);
 
-    try {
-      const res = await request(app)
-        .post('/api/admin/team/invite')
-        .set('Authorization', `Bearer ${primaryOwnerToken}`)
-        .send({
-          email: 'test-transport-delivered@example.com',
-          role: ADMIN_ROLES.ANALYST
-        });
+    // Existing active admin email
+    const existingAdmin = await request(app)
+      .post('/api/admin/invitations')
+      .set('Authorization', `Bearer ${primaryOwnerToken}`)
+      .send({ email: 'analyst@hirevoxa.internal', role: ADMIN_ROLES.ANALYST });
+    assert.equal(existingAdmin.status, 400);
 
-      assert.equal(res.status, 201);
-      assert.equal(res.body.success, true);
-      assert.equal(res.body.deliveryStatus, 'delivered');
-      assert.ok(res.body.message.includes('successfully dispatched'));
-      assert.equal(res.body.invitation.status, 'delivered');
+    // First invitation succeeds
+    const first = await request(app)
+      .post('/api/admin/invitations')
+      .set('Authorization', `Bearer ${primaryOwnerToken}`)
+      .send({ email: 'dup-check@example.com', role: ADMIN_ROLES.ANALYST });
+    assert.equal(first.status, 201);
 
-      const history = getEmailHistory();
-      const dispatched = history.find(e => e.to === 'test-transport-delivered@example.com');
-      assert.ok(dispatched);
-      assert.equal(dispatched.eventType, 'ADMIN_INVITATION');
-    } finally {
-      delete process.env.EMAIL_TEST_TRANSPORT;
-    }
+    // Duplicate active invitation prevented (409)
+    const duplicate = await request(app)
+      .post('/api/admin/invitations')
+      .set('Authorization', `Bearer ${primaryOwnerToken}`)
+      .send({ email: 'dup-check@example.com', role: ADMIN_ROLES.RECRUITER });
+    assert.equal(duplicate.status, 409);
   });
 
   test('7. Super Admin invitation with test transport delivers email and records deliveryStatus', async () => {
@@ -379,5 +395,182 @@ describe('Admin Invitations, Email Delivery Honesty & Role Revocation Suite', ()
       .set('Authorization', `Bearer ${analystToken}`)
       .send({ reason: 'Malicious revoke' });
     assert.equal(revokeRes.status, 403);
+  });
+
+  test('14. Unauthorized user cannot create or list invitations (403)', async () => {
+    const createRes = await request(app)
+      .post('/api/admin/invitations')
+      .set('Authorization', `Bearer ${analystToken}`)
+      .send({ email: 'unauth-invite@example.com', role: ADMIN_ROLES.SUPPORT_ADMIN });
+    assert.equal(createRes.status, 403);
+
+    const listRes = await request(app)
+      .get('/api/admin/invitations')
+      .set('Authorization', `Bearer ${analystToken}`);
+    assert.equal(listRes.status, 403);
+  });
+
+  test('15. Listing invitations never exposes raw tokens or tokenHash and supports search/status filters', async () => {
+    const createRes = await request(app)
+      .post('/api/admin/invitations')
+      .set('Authorization', `Bearer ${primaryOwnerToken}`)
+      .send({ email: 'list-check@example.com', role: ADMIN_ROLES.OPERATIONS_ADMIN });
+    assert.equal(createRes.status, 201);
+
+    const listRes = await request(app)
+      .get('/api/admin/invitations?search=list-check&status=pending')
+      .set('Authorization', `Bearer ${primaryOwnerToken}`);
+
+    assert.equal(listRes.status, 200);
+    assert.equal(listRes.body.success, true);
+    assert.ok(Array.isArray(listRes.body.invitations));
+    assert.equal(listRes.body.invitations.length, 1);
+    assert.equal(listRes.body.invitations[0].email, 'list-check@example.com');
+    assert.equal(listRes.body.invitations[0].tokenHash, undefined);
+    assert.equal(listRes.body.invitations[0].rawToken, undefined);
+    assert.equal(listRes.body.invitations[0].inviteUrl, undefined);
+  });
+
+  test('16. End-to-end validate -> accept -> single-use -> login -> RBAC without email API', async () => {
+    const createRes = await request(app)
+      .post('/api/admin/invitations')
+      .set('Authorization', `Bearer ${primaryOwnerToken}`)
+      .send({
+        email: 'e2e-recruiter@example.com',
+        role: ADMIN_ROLES.RECRUITER
+      });
+    assert.equal(createRes.status, 201);
+    const rawToken = new URL(createRes.body.inviteUrl).searchParams.get('token');
+
+    // Verify raw token is NOT stored in inMemoryStore
+    const storedInvite = inMemoryStore.adminInvitations.find(i => i.email === 'e2e-recruiter@example.com');
+    assert.ok(storedInvite);
+    assert.ok(storedInvite.tokenHash);
+    assert.notEqual(storedInvite.tokenHash, rawToken);
+    assert.equal(storedInvite.rawToken, undefined);
+
+    // Validate token
+    const validateRes = await request(app)
+      .post('/api/admin/invitations/validate')
+      .send({ token: rawToken });
+    assert.equal(validateRes.status, 200);
+    assert.equal(validateRes.body.valid, true);
+    assert.equal(validateRes.body.invitation.email, 'e2e-recruiter@example.com');
+    assert.equal(validateRes.body.invitation.role, ADMIN_ROLES.RECRUITER);
+
+    // Mismatched confirmPassword rejected
+    const mismatchRes = await request(app)
+      .post('/api/admin/invitations/accept')
+      .send({
+        token: rawToken,
+        name: 'Recruiter One',
+        password: 'StrongPassword#2026',
+        confirmPassword: 'DifferentPassword#2026'
+      });
+    assert.equal(mismatchRes.status, 400);
+
+    // Attempt to tamper role in request body -> ignored, exact invitation role assigned
+    const acceptRes = await request(app)
+      .post('/api/admin/invitations/accept')
+      .send({
+        token: rawToken,
+        name: 'Recruiter One',
+        role: ADMIN_ROLES.SUPER_ADMIN,
+        password: 'StrongPassword#2026',
+        confirmPassword: 'StrongPassword#2026'
+      });
+    assert.equal(acceptRes.status, 200);
+    assert.equal(acceptRes.body.user.adminRole, ADMIN_ROLES.RECRUITER);
+
+    // Password is stored hashed, not plaintext
+    const createdUser = inMemoryStore.users.find(u => u.email === 'e2e-recruiter@example.com');
+    assert.ok(createdUser);
+    assert.notEqual(createdUser.password, 'StrongPassword#2026');
+
+    // Accepted token cannot be reused
+    const reuseRes = await request(app)
+      .post('/api/admin/invitations/accept')
+      .send({
+        token: rawToken,
+        password: 'StrongPassword#2026',
+        confirmPassword: 'StrongPassword#2026'
+      });
+    assert.equal(reuseRes.status, 400);
+
+    // Validate also rejects accepted token
+    const postValidate = await request(app)
+      .post('/api/admin/invitations/validate')
+      .send({ token: rawToken });
+    assert.equal(postValidate.status, 400);
+
+    // New admin can log in with newly created credentials
+    const loginRes = await request(app)
+      .post('/api/auth/login')
+      .send({
+        email: 'e2e-recruiter@example.com',
+        password: 'StrongPassword#2026'
+      });
+    assert.equal(loginRes.status, 200);
+    assert.ok(loginRes.body.token);
+
+    // Assigned RBAC applies: Recruiter can view jobs (200), cannot manage team (403)
+    const jobsRes = await request(app)
+      .get('/api/admin/jobs')
+      .set('Authorization', `Bearer ${loginRes.body.token}`);
+    assert.equal(jobsRes.status, 200);
+
+    const teamRes = await request(app)
+      .get('/api/admin/team')
+      .set('Authorization', `Bearer ${loginRes.body.token}`);
+    assert.equal(teamRes.status, 403);
+  });
+
+  test('17. Expired and invalid tokens are rejected; concurrent acceptance allows only one winner', async () => {
+    // Invalid token
+    const badValidate = await request(app)
+      .post('/api/admin/invitations/validate')
+      .send({ token: 'invalid-nonexistent-token' });
+    assert.equal(badValidate.status, 400);
+
+    // Create & force-expire an invitation
+    const expCreate = await request(app)
+      .post('/api/admin/invitations')
+      .set('Authorization', `Bearer ${primaryOwnerToken}`)
+      .send({ email: 'expired-admin@example.com', role: ADMIN_ROLES.ANALYST });
+    assert.equal(expCreate.status, 201);
+    const expToken = new URL(expCreate.body.inviteUrl).searchParams.get('token');
+    const expRecord = inMemoryStore.adminInvitations.find(i => i.email === 'expired-admin@example.com');
+    expRecord.expiresAt = new Date(Date.now() - 60 * 1000);
+
+    const expValidate = await request(app)
+      .post('/api/admin/invitations/validate')
+      .send({ token: expToken });
+    assert.equal(expValidate.status, 400);
+
+    // Concurrent acceptance test
+    const concCreate = await request(app)
+      .post('/api/admin/invitations')
+      .set('Authorization', `Bearer ${primaryOwnerToken}`)
+      .send({ email: 'concurrent-admin@example.com', role: ADMIN_ROLES.SUPPORT_ADMIN });
+    assert.equal(concCreate.status, 201);
+    const concToken = new URL(concCreate.body.inviteUrl).searchParams.get('token');
+
+    const [r1, r2] = await Promise.all([
+      request(app).post('/api/admin/invitations/accept').send({
+        token: concToken,
+        password: 'StrongPassword#2026',
+        confirmPassword: 'StrongPassword#2026'
+      }),
+      request(app).post('/api/admin/invitations/accept').send({
+        token: concToken,
+        password: 'StrongPassword#2026',
+        confirmPassword: 'StrongPassword#2026'
+      })
+    ]);
+
+    const statuses = [r1.status, r2.status].sort();
+    assert.deepEqual(statuses, [200, 400]);
+    const matchingUsers = inMemoryStore.users.filter(u => u.email === 'concurrent-admin@example.com');
+    assert.equal(matchingUsers.length, 1);
   });
 });

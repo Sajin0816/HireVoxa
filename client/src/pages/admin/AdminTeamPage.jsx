@@ -14,7 +14,11 @@ import {
   Lock,
   ChevronDown,
   RefreshCw,
-  Send
+  Send,
+  Copy,
+  Check,
+  Share2,
+  Link2
 } from 'lucide-react';
 import { apiRequest } from '../../services/api';
 import { useAuth } from '../../context/AuthContext';
@@ -37,13 +41,20 @@ export default function AdminTeamPage() {
 
   // Modals state
   const [showInviteModal, setShowInviteModal] = useState(false);
+  const [showShareModal, setShowShareModal] = useState(false);
   const [showRoleModal, setShowRoleModal] = useState(false);
   const [showStatusModal, setShowStatusModal] = useState(false);
   const [showRevokeModal, setShowRevokeModal] = useState(false);
   const [selectedMember, setSelectedMember] = useState(null);
 
-  // Email Configuration state
-  const [emailStatus, setEmailStatus] = useState(null);
+  // Invitation filtering & session-only link cache (never persisted to storage)
+  const [inviteSearch, setInviteSearch] = useState('');
+  const [inviteStatusFilter, setInviteStatusFilter] = useState('all');
+  const [sessionInviteLinks, setSessionInviteLinks] = useState({});
+  const [shareModalData, setShareModalData] = useState(null);
+  const [copiedLink, setCopiedLink] = useState(false);
+  const [tableCopiedId, setTableCopiedId] = useState('');
+  const [successToast, setSuccessToast] = useState('');
 
   // Invite Form
   const [inviteEmail, setInviteEmail] = useState('');
@@ -81,17 +92,13 @@ export default function AdminTeamPage() {
     setError('');
 
     try {
-      const [membersRes, invitesRes, emailRes] = await Promise.all([
+      const [membersRes, invitesRes] = await Promise.all([
         apiRequest('/admin/team', { signal: controller.signal }),
-        apiRequest('/admin/team/invitations', { signal: controller.signal }),
-        apiRequest('/admin/email-status', { signal: controller.signal }).catch(() => null)
+        apiRequest('/admin/invitations', { signal: controller.signal })
       ]);
 
       setMembers(membersRes.members || membersRes.team || []);
       setInvitations(invitesRes.invitations || []);
-      if (emailRes?.emailStatus) {
-        setEmailStatus(emailRes.emailStatus);
-      }
     } catch (err) {
       if (err.name !== 'AbortError') {
         setError(err.message || 'Failed to load team management data.');
@@ -110,6 +117,36 @@ export default function AdminTeamPage() {
     };
   }, [fetchTeamData]);
 
+  const copyToClipboard = async (url, onSuccess) => {
+    try {
+      await navigator.clipboard.writeText(url);
+      onSuccess?.();
+    } catch {
+      const textarea = document.createElement('textarea');
+      textarea.value = url;
+      textarea.style.position = 'fixed';
+      textarea.style.opacity = '0';
+      document.body.appendChild(textarea);
+      textarea.select();
+      document.execCommand('copy');
+      document.body.removeChild(textarea);
+      onSuccess?.();
+    }
+  };
+
+  const buildWhatsAppShareUrl = (inviteUrl) => {
+    const message = [
+      'You have been invited to join HireVoxa as an administrator.',
+      '',
+      'Please use the following secure invitation link to activate your account and create your password:',
+      '',
+      inviteUrl,
+      '',
+      'This invitation expires in 24 hours.'
+    ].join('\n');
+    return `https://wa.me/?text=${encodeURIComponent(message)}`;
+  };
+
   // Handle Invite Submission
   const handleInviteSubmit = async (e) => {
     e.preventDefault();
@@ -125,29 +162,28 @@ export default function AdminTeamPage() {
         body.confirmPassword = invitePassword;
       }
 
-      const res = await apiRequest('/admin/team/invite', {
+      const res = await apiRequest('/admin/invitations', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(body)
       });
 
-      // Email Delivery Honesty Check:
-      if (res.deliveryStatus === 'blocked') {
-        setInviteFeedback({
-          type: 'warning',
-          message: 'Invitation generated with single-use cryptographic token, but email delivery is blocked (email provider unconfigured in server environment). Configure SMTP or Resend credentials to dispatch emails directly.'
-        });
-      } else if (res.deliveryStatus === 'failed') {
-        setInviteFeedback({
-          type: 'error',
-          message: `Invitation generated, but email delivery failed: ${res.deliveryError || 'Failed to dispatch email'}.`
-        });
-      } else {
-        setInviteFeedback({
-          type: 'success',
-          message: `Invitation successfully dispatched to ${inviteEmail}.`
-        });
+      const createdId = res.invitation?.id || res.invitation?._id;
+      if (createdId && res.inviteUrl) {
+        setSessionInviteLinks((prev) => ({ ...prev, [String(createdId)]: res.inviteUrl }));
       }
+
+      setShareModalData({
+        email: res.invitation?.email || body.email,
+        role: res.invitation?.role || body.role,
+        expiresAt: res.invitation?.expiresAt,
+        inviteUrl: res.inviteUrl
+      });
+      setCopiedLink(false);
+      setShowInviteModal(false);
+      setShowShareModal(true);
+      setSuccessToast(`Invitation link generated for ${res.invitation?.email || body.email}.`);
+      setTimeout(() => setSuccessToast(''), 5000);
 
       setInviteEmail('');
       setInvitePassword('');
@@ -155,39 +191,51 @@ export default function AdminTeamPage() {
     } catch (err) {
       setInviteFeedback({
         type: 'error',
-        message: err.message || 'Failed to dispatch invitation.'
+        message: err.message || 'Failed to generate invitation.'
       });
     } finally {
       setInviteSubmitting(false);
     }
   };
 
-  // Resend Invitation
-  const handleResend = async (id, email) => {
+  // Generate Replacement Invitation Link
+  const handleReplaceInvitation = async (id) => {
     try {
-      const res = await apiRequest(`/admin/team/invitations/${id}/resend`, {
+      const res = await apiRequest(`/admin/invitations/${id}/replace`, {
         method: 'POST'
       });
-      if (res.deliveryStatus === 'blocked') {
-        alert('Email provider not configured; cryptographic token refreshed, but live email delivery is blocked until SMTP or Resend credentials are configured.');
-      } else if (res.deliveryStatus === 'failed') {
-        alert(`Invitation token refreshed, but email dispatch failed: ${res.deliveryError || 'Check provider configuration'}`);
-      } else {
-        alert(`Invitation resent to ${email}.`);
+      const invId = res.invitation?.id || res.invitation?._id || id;
+      if (res.inviteUrl) {
+        setSessionInviteLinks((prev) => ({ ...prev, [String(invId)]: res.inviteUrl }));
       }
+      setShareModalData({
+        email: res.invitation?.email,
+        role: res.invitation?.role,
+        expiresAt: res.invitation?.expiresAt,
+        inviteUrl: res.inviteUrl
+      });
+      setCopiedLink(false);
+      setShowShareModal(true);
+      setSuccessToast(`Replacement invitation link generated for ${res.invitation?.email}.`);
+      setTimeout(() => setSuccessToast(''), 5000);
       fetchTeamData();
     } catch (err) {
-      alert(err.message || 'Failed to resend invitation.');
+      alert(err.message || 'Failed to generate replacement invitation.');
     }
   };
 
   // Revoke Invitation
   const handleRevoke = async (id) => {
-    if (!window.confirm('Are you sure you want to revoke this invitation? The token will become immediately invalid.')) {
+    if (!window.confirm('Are you sure you want to revoke this invitation? The link will become immediately invalid.')) {
       return;
     }
     try {
-      await apiRequest(`/admin/team/invitations/${id}`, { method: 'DELETE' });
+      await apiRequest(`/admin/invitations/${id}/revoke`, { method: 'POST' });
+      setSessionInviteLinks((prev) => {
+        const next = { ...prev };
+        delete next[String(id)];
+        return next;
+      });
       fetchTeamData();
     } catch (err) {
       alert(err.message || 'Failed to revoke invitation.');
@@ -334,18 +382,20 @@ export default function AdminTeamPage() {
         </div>
       </div>
 
-      {/* Email Provider Status Banner */}
-      {emailStatus && !emailStatus.configured && (
-        <div className="p-4 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-200 text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div className="flex items-start gap-2.5">
-            <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-amber-400" />
-            <div>
-              <span className="font-semibold text-amber-300">Email Delivery Provider Unconfigured:</span>
-              <span className="text-zinc-400 ml-1.5">
-                Invitations generate valid single-use cryptographic tokens, but delivery is currently blocked. To enable live email dispatch, configure SMTP credentials or Resend API key in server environment variables.
-              </span>
-            </div>
+      {/* Success Notification Toast */}
+      {successToast && (
+        <div className="p-3.5 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-emerald-300 text-xs flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5">
+            <CheckCircle className="w-4 h-4 shrink-0 text-emerald-400" />
+            <span>{successToast}</span>
           </div>
+          <button
+            type="button"
+            onClick={() => setSuccessToast('')}
+            className="text-emerald-400 hover:text-emerald-200 p-0.5"
+          >
+            <X className="w-4 h-4" />
+          </button>
         </div>
       )}
 
@@ -525,14 +575,41 @@ export default function AdminTeamPage() {
         </div>
       </div>
 
-      {/* Pending Invitations Section */}
+      {/* Invitations Management Section */}
       <div className="space-y-4 pt-4 border-t border-[#262626]">
-        <div className="flex items-center gap-2">
-          <Mail className="w-4 h-4 text-zinc-400" />
-          <h2 className="text-sm font-semibold text-white">Pending Cryptographic Invitations</h2>
-          <span className="text-[11px] px-2 py-0.5 rounded-full bg-zinc-800 text-zinc-400 font-mono">
-            {invitations.length}
-          </span>
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-center gap-2">
+            <Link2 className="w-4 h-4 text-emerald-400" />
+            <h2 className="text-sm font-semibold text-white">Administrator Invitations</h2>
+            <span className="text-[11px] px-2 py-0.5 rounded-full bg-zinc-800 text-zinc-400 font-mono">
+              {invitations.length}
+            </span>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="relative">
+              <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-zinc-500" />
+              <input
+                type="text"
+                placeholder="Search invitations by email..."
+                value={inviteSearch}
+                onChange={(e) => setInviteSearch(e.target.value)}
+                className="bg-[#141414] border border-[#262626] rounded-lg pl-8 pr-3 py-1.5 text-xs text-white placeholder-zinc-500 focus:outline-none focus:border-emerald-500"
+              />
+            </div>
+
+            <select
+              value={inviteStatusFilter}
+              onChange={(e) => setInviteStatusFilter(e.target.value)}
+              className="bg-[#141414] border border-[#262626] rounded-lg px-3 py-1.5 text-xs text-zinc-200 focus:outline-none focus:border-emerald-500"
+            >
+              <option value="all">All Statuses</option>
+              <option value="pending">Pending</option>
+              <option value="accepted">Accepted</option>
+              <option value="expired">Expired</option>
+              <option value="revoked">Revoked</option>
+            </select>
+          </div>
         </div>
 
         <div className="bg-[#111111] border border-[#262626] rounded-xl overflow-hidden shadow-xl">
@@ -540,101 +617,126 @@ export default function AdminTeamPage() {
             <table className="w-full text-left text-xs">
               <thead className="bg-[#161616] text-zinc-400 border-b border-[#262626] uppercase font-mono text-[10px]">
                 <tr>
-                  <th className="py-3 px-4">Invited Email</th>
-                  <th className="py-3 px-4">Designated Role</th>
-                  <th className="py-3 px-4">Delivery Status</th>
+                  <th className="py-3 px-4">Email</th>
+                  <th className="py-3 px-4">Role</th>
                   <th className="py-3 px-4">Invited By</th>
-                  <th className="py-3 px-4">Expires In</th>
+                  <th className="py-3 px-4">Created At</th>
+                  <th className="py-3 px-4">Expires At</th>
+                  <th className="py-3 px-4">Status</th>
                   <th className="py-3 px-4 text-right">Actions</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#262626] text-zinc-300">
-                {invitations.map((inv) => {
-                  const badgeClass = roleColors[inv.role] || 'bg-zinc-800 text-zinc-300 border-zinc-700';
-                  const isExpired = new Date(inv.expiresAt) <= new Date();
+                {invitations
+                  .filter((inv) => {
+                    const q = inviteSearch.trim().toLowerCase();
+                    if (q && !(inv.email || '').toLowerCase().includes(q)) return false;
+                    const isExpired =
+                      (inv.status === 'pending' || inv.status === 'delivered') &&
+                      new Date(inv.expiresAt) <= new Date();
+                    const effectiveStatus = isExpired ? 'expired' : (inv.status === 'delivered' ? 'pending' : inv.status);
+                    if (inviteStatusFilter !== 'all' && effectiveStatus !== inviteStatusFilter) return false;
+                    return true;
+                  })
+                  .map((inv) => {
+                    const invId = String(inv._id || inv.id);
+                    const badgeClass = roleColors[inv.role] || 'bg-zinc-800 text-zinc-300 border-zinc-700';
+                    const isExpired =
+                      (inv.status === 'pending' || inv.status === 'delivered') &&
+                      new Date(inv.expiresAt) <= new Date();
+                    const effectiveStatus = isExpired ? 'expired' : (inv.status === 'delivered' ? 'pending' : inv.status);
+                    const sessionUrl = sessionInviteLinks[invId];
 
-                  return (
-                    <tr key={inv._id} className="hover:bg-[#151515] transition-colors">
-                      <td className="py-3 px-4 font-mono text-white">{inv.email}</td>
+                    return (
+                      <tr key={invId} className="hover:bg-[#151515] transition-colors">
+                        <td className="py-3 px-4 font-mono text-white">{inv.email}</td>
 
-                      <td className="py-3 px-4">
-                        <span className={`inline-block px-2 py-0.5 rounded text-[11px] font-medium border ${badgeClass}`}>
-                          {inv.role}
-                        </span>
-                      </td>
+                        <td className="py-3 px-4">
+                          <span className={`inline-block px-2 py-0.5 rounded text-[11px] font-medium border ${badgeClass}`}>
+                            {inv.role}
+                          </span>
+                        </td>
 
-                      <td className="py-3 px-4">
-                        {inv.status === 'revoked' ? (
-                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-medium bg-rose-500/10 text-rose-400 border border-rose-500/30">
-                            Revoked
-                          </span>
-                        ) : inv.status === 'accepted' ? (
-                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-medium bg-blue-500/10 text-blue-400 border border-blue-500/30">
-                            Accepted
-                          </span>
-                        ) : inv.deliveryStatus === 'delivered' ? (
-                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-medium bg-emerald-500/10 text-emerald-400 border border-emerald-500/30">
-                            <CheckCircle className="w-3 h-3" />
-                            Delivered
-                          </span>
-                        ) : inv.deliveryStatus === 'failed' ? (
-                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-medium bg-rose-500/10 text-rose-400 border border-rose-500/30" title={inv.deliveryError || 'Dispatch failed'}>
-                            <AlertTriangle className="w-3 h-3" />
-                            Failed
-                          </span>
-                        ) : (
-                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-medium bg-amber-500/10 text-amber-400 border border-amber-500/30" title="Email provider unconfigured; token pending">
-                            <Clock className="w-3 h-3" />
-                            Pending (Unsent)
-                          </span>
-                        )}
-                      </td>
+                        <td className="py-3 px-4 text-zinc-400 font-mono text-[11px]">
+                          {inv.inviterEmail || 'Super Admin'}
+                        </td>
 
-                      <td className="py-3 px-4 text-zinc-400 font-mono text-[11px]">
-                        {inv.inviterEmail || 'Super Admin'}
-                      </td>
+                        <td className="py-3 px-4 text-zinc-400 font-mono text-[11px]">
+                          {inv.createdAt ? new Date(inv.createdAt).toLocaleString() : '—'}
+                        </td>
 
-                      <td className="py-3 px-4 font-mono text-[11px]">
-                        {isExpired ? (
-                          <span className="text-rose-400 font-medium">Expired</span>
-                        ) : (
-                          <span className="text-amber-400 flex items-center gap-1">
-                            <Clock className="w-3 h-3" />
-                            {new Date(inv.expiresAt).toLocaleDateString()}
-                          </span>
-                        )}
-                      </td>
+                        <td className="py-3 px-4 font-mono text-[11px]">
+                          {inv.expiresAt ? new Date(inv.expiresAt).toLocaleString() : '—'}
+                        </td>
 
-                      <td className="py-3 px-4 text-right">
-                        <div className="inline-flex items-center gap-2">
-                          {canInvite && (
-                            <button
-                              type="button"
-                              onClick={() => handleResend(inv._id, inv.email)}
-                              className="px-2.5 py-1 text-[11px] font-medium rounded bg-zinc-800 hover:bg-zinc-700 text-zinc-200 border border-zinc-700 transition-colors cursor-pointer"
-                            >
-                              Resend
-                            </button>
+                        <td className="py-3 px-4">
+                          {effectiveStatus === 'revoked' ? (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-medium bg-rose-500/10 text-rose-400 border border-rose-500/30">
+                              Revoked
+                            </span>
+                          ) : effectiveStatus === 'accepted' ? (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-medium bg-emerald-500/10 text-emerald-400 border border-emerald-500/30">
+                              <CheckCircle className="w-3 h-3" />
+                              Accepted
+                            </span>
+                          ) : effectiveStatus === 'expired' ? (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-medium bg-zinc-800 text-zinc-400 border border-zinc-700">
+                              Expired
+                            </span>
+                          ) : (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-medium bg-amber-500/10 text-amber-400 border border-amber-500/30">
+                              <Clock className="w-3 h-3" />
+                              Pending
+                            </span>
                           )}
-                          {canRevoke && (
-                            <button
-                              type="button"
-                              onClick={() => handleRevoke(inv._id)}
-                              className="px-2.5 py-1 text-[11px] font-medium rounded bg-rose-500/10 hover:bg-rose-500/20 text-rose-400 border border-rose-500/30 transition-colors cursor-pointer"
-                            >
-                              Revoke
-                            </button>
-                          )}
-                        </div>
-                      </td>
-                    </tr>
-                  );
-                })}
+                        </td>
+
+                        <td className="py-3 px-4 text-right">
+                          <div className="inline-flex items-center gap-2">
+                            {effectiveStatus === 'pending' && sessionUrl && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  copyToClipboard(sessionUrl, () => {
+                                    setTableCopiedId(invId);
+                                    setTimeout(() => setTableCopiedId(''), 2000);
+                                  })
+                                }
+                                className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-medium rounded bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 transition-colors cursor-pointer"
+                              >
+                                {tableCopiedId === invId ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
+                                <span>{tableCopiedId === invId ? 'Copied' : 'Copy Link'}</span>
+                              </button>
+                            )}
+                            {canInvite && (effectiveStatus === 'pending' || effectiveStatus === 'expired') && (
+                              <button
+                                type="button"
+                                onClick={() => handleReplaceInvitation(invId)}
+                                className="px-2.5 py-1 text-[11px] font-medium rounded bg-zinc-800 hover:bg-zinc-700 text-zinc-200 border border-zinc-700 transition-colors cursor-pointer"
+                                title="Generate a replacement invitation link (invalidates previous token)"
+                              >
+                                {effectiveStatus === 'expired' ? 'Generate Replacement' : 'Replace Link'}
+                              </button>
+                            )}
+                            {canRevoke && effectiveStatus === 'pending' && (
+                              <button
+                                type="button"
+                                onClick={() => handleRevoke(invId)}
+                                className="px-2.5 py-1 text-[11px] font-medium rounded bg-rose-500/10 hover:bg-rose-500/20 text-rose-400 border border-rose-500/30 transition-colors cursor-pointer"
+                              >
+                                Revoke
+                              </button>
+                            )}
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
 
                 {invitations.length === 0 && !loading && (
                   <tr>
-                    <td colSpan={6} className="py-8 text-center text-zinc-500 text-xs">
-                      No active pending invitations.
+                    <td colSpan={7} className="py-8 text-center text-zinc-500 text-xs">
+                      No invitations found.
                     </td>
                   </tr>
                 )}
@@ -660,15 +762,6 @@ export default function AdminTeamPage() {
               <UserPlus className="w-5 h-5" />
               <h3 className="text-base font-bold text-white">Invite Administrator</h3>
             </div>
-
-            {emailStatus && !emailStatus.configured && !inviteFeedback && (
-              <div className="p-3 rounded-lg text-[11px] mb-4 flex items-start gap-2 bg-amber-500/10 border border-amber-500/20 text-amber-300">
-                <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-amber-400" />
-                <span className="leading-relaxed">
-                  Notice: Email provider is currently unconfigured. Creating this invitation generates a valid single-use cryptographic token, but email dispatch will remain blocked until SMTP or Resend credentials are configured in server settings.
-                </span>
-              </div>
-            )}
 
             {inviteFeedback && (
               <div
@@ -751,10 +844,100 @@ export default function AdminTeamPage() {
                   className="px-4 py-2 bg-emerald-500 hover:bg-emerald-400 text-black font-semibold text-xs rounded-lg transition-colors disabled:opacity-50 flex items-center gap-1.5 cursor-pointer"
                 >
                   <Send className="w-3.5 h-3.5" />
-                  <span>{inviteSubmitting ? 'Creating Token...' : 'Send Invitation'}</span>
+                  <span>{inviteSubmitting ? 'Generating Link...' : 'Send Invitation'}</span>
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* Share Invitation Link Modal */}
+      {showShareModal && shareModalData && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm">
+          <div className="bg-[#141414] border border-[#2A2A2A] rounded-2xl max-w-lg w-full p-6 shadow-2xl relative space-y-4">
+            <button
+              type="button"
+              onClick={() => setShowShareModal(false)}
+              className="absolute right-4 top-4 text-zinc-400 hover:text-white p-1"
+            >
+              <X className="w-5 h-5" />
+            </button>
+
+            <div className="flex items-center gap-2.5 text-emerald-400">
+              <CheckCircle className="w-5 h-5" />
+              <h3 className="text-base font-bold text-white">Invitation Link Ready</h3>
+            </div>
+
+            <p className="text-xs text-zinc-400 leading-relaxed">
+              Share this single-use invitation link securely with the invited administrator via WhatsApp, email, or direct message. For security, this raw link is not stored on the server.
+            </p>
+
+            <div className="p-3.5 rounded-xl bg-[#1A1A1A] border border-[#2A2A2A] space-y-2 text-xs">
+              <div className="flex items-center justify-between">
+                <span className="text-zinc-400">Invited Email:</span>
+                <span className="font-mono text-white">{shareModalData.email}</span>
+              </div>
+              <div className="flex items-center justify-between">
+                <span className="text-zinc-400">Assigned Role:</span>
+                <span className="font-medium text-emerald-400">{shareModalData.role}</span>
+              </div>
+              <div className="flex items-center justify-between">
+                <span className="text-zinc-400">Expires At:</span>
+                <span className="font-mono text-zinc-200">
+                  {shareModalData.expiresAt ? new Date(shareModalData.expiresAt).toLocaleString() : '24 hours'}
+                </span>
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-[11px] font-medium text-zinc-400 mb-1.5">
+                Secure Invitation URL
+              </label>
+              <input
+                type="text"
+                readOnly
+                value={shareModalData.inviteUrl || ''}
+                onClick={(e) => e.target.select()}
+                className="w-full bg-[#0F0F0F] border border-[#2D2D2D] rounded-lg px-3 py-2 text-xs font-mono text-emerald-300 focus:outline-none"
+              />
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2.5 pt-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() =>
+                    copyToClipboard(shareModalData.inviteUrl, () => {
+                      setCopiedLink(true);
+                      setTimeout(() => setCopiedLink(false), 2500);
+                    })
+                  }
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-black font-semibold text-xs transition-colors cursor-pointer"
+                >
+                  {copiedLink ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                  <span>{copiedLink ? 'Copied!' : 'Copy Invitation Link'}</span>
+                </button>
+
+                <a
+                  href={buildWhatsAppShareUrl(shareModalData.inviteUrl)}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-[#25D366]/15 hover:bg-[#25D366]/25 text-[#25D366] border border-[#25D366]/30 font-semibold text-xs transition-colors"
+                >
+                  <Share2 className="w-3.5 h-3.5" />
+                  <span>WhatsApp Share</span>
+                </a>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setShowShareModal(false)}
+                className="px-3.5 py-2 text-xs text-zinc-400 hover:text-white bg-[#1F1F1F] rounded-lg transition-colors cursor-pointer"
+              >
+                Close
+              </button>
+            </div>
           </div>
         </div>
       )}

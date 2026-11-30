@@ -1295,10 +1295,48 @@ export async function inviteTeamMember(req, res, next) {
       });
     }
 
+    const now = new Date();
+
+    // Prevent duplicate active invitations for the same email
+    if (mode === 'in-memory-demo') {
+      const existingInvites = await inMemoryStore.findAdminInvitations();
+      const activeDuplicate = existingInvites.find(
+        (inv) =>
+          (inv.email || '').trim().toLowerCase() === normalizedEmail &&
+          (inv.status === 'pending' || inv.status === 'delivered') &&
+          new Date(inv.expiresAt) > now
+      );
+      if (activeDuplicate) {
+        return res.status(409).json({
+          success: false,
+          message: 'An active invitation already exists for this email address. Revoke it first or generate a replacement link.'
+        });
+      }
+    } else {
+      // Mark any expired pending invitations as expired first
+      await AdminInvitation.updateMany(
+        { email: normalizedEmail, status: { $in: ['pending', 'delivered'] }, expiresAt: { $lte: now } },
+        { $set: { status: 'expired' } }
+      );
+
+      const activeDuplicate = await AdminInvitation.findOne({
+        email: normalizedEmail,
+        status: { $in: ['pending', 'delivered'] },
+        expiresAt: { $gt: now }
+      });
+
+      if (activeDuplicate) {
+        return res.status(409).json({
+          success: false,
+          message: 'An active invitation already exists for this email address. Revoke it first or generate a replacement link.'
+        });
+      }
+    }
+
     // Cryptographic token generation: 32 bytes (256 bits) of entropy
     const rawToken = crypto.randomBytes(32).toString('hex');
     const tokenHash = crypto.createHash('sha256').update(rawToken).digest('hex');
-    const expiresHours = 48;
+    const expiresHours = 24;
     const expiresAt = new Date(Date.now() + expiresHours * 60 * 60 * 1000);
 
     let invitation = null;
@@ -1313,12 +1351,6 @@ export async function inviteTeamMember(req, res, next) {
         inviterEmail: req.user.email
       });
     } else {
-      // Invalidate any previously pending invitations for this email address
-      await AdminInvitation.updateMany(
-        { email: normalizedEmail, status: 'pending' },
-        { $set: { status: 'revoked', revokedAt: new Date() } }
-      );
-
       invitation = await AdminInvitation.create({
         email: normalizedEmail,
         role: targetRole,
@@ -1331,80 +1363,8 @@ export async function inviteTeamMember(req, res, next) {
     }
 
     // Construct invitation URL using authoritative configured frontend URL (never Host header)
-    // Uses URL fragment (#token=...) so the sensitive secret never reaches server/CDN access logs
     const frontendBase = resolveFrontendBaseUrl();
-    const inviteUrl = `${frontendBase}/accept-invitation#token=${rawToken}`;
-
-    // Guarded local outbox: allowed STRICTLY in non-production with explicit QA flag, never on Vercel, and NEVER against production database 'hirevoxa'
-    const isVercel = Boolean(process.env.VERCEL || process.env.VERCEL_ENV || process.env.VERCEL_URL || process.env.VERCEL_BRANCH_URL);
-    if (!isVercel && process.env.NODE_ENV !== 'production' && process.env.QA_LOCAL_OUTBOX === 'true') {
-      const activeDb = getDbName();
-      if (activeDb === 'hirevoxa') {
-        console.warn('[QA Outbox Refusal] Writing QA outbox against production database hirevoxa is strictly prohibited.');
-      } else {
-        try {
-          const fs = await import('fs');
-          const path = await import('path');
-          const outboxDir = path.resolve(process.cwd(), 'scratch');
-          if (!fs.existsSync(outboxDir)) fs.mkdirSync(outboxDir, { recursive: true });
-          const outboxPath = path.join(outboxDir, 'qa_email_outbox.json');
-          const existingOutbox = fs.existsSync(outboxPath) ? JSON.parse(fs.readFileSync(outboxPath, 'utf8')) : [];
-          existingOutbox.push({
-            to: normalizedEmail,
-            role: targetRole,
-            inviteUrl,
-            rawToken,
-            createdAt: new Date().toISOString()
-          });
-          fs.writeFileSync(outboxPath, JSON.stringify(existingOutbox, null, 2));
-        } catch (err) {
-          console.warn('[QA Outbox Error]', err.message);
-        }
-      }
-    }
-
-    // Email Delivery: Attempt dispatch via configured provider (SMTP / Resend / test transport)
-    const emailResult = await sendAdminInvitationEmail({
-      email: normalizedEmail,
-      role: targetRole,
-      inviteUrl,
-      inviterEmail: req.user.email,
-      expiresHours
-    });
-
-    let deliveryStatus = 'blocked';
-    let deliveryError = '';
-    let message = 'email provider not configured; invitation NOT delivered';
-
-    if (emailResult.success) {
-      deliveryStatus = 'delivered';
-      message = `Invitation successfully dispatched to ${normalizedEmail}.`;
-    } else if (emailResult.tier === 'blocked') {
-      deliveryStatus = 'blocked';
-      deliveryError = emailResult.error || 'Email provider not configured';
-      message = 'email provider not configured; invitation NOT delivered';
-    } else {
-      deliveryStatus = 'failed';
-      deliveryError = emailResult.error || 'Failed to dispatch email';
-      message = `Invitation created, but email delivery failed: ${deliveryError}`;
-    }
-
-    if (mode === 'in-memory-demo') {
-      await inMemoryStore.updateAdminInvitation(invitation._id, {
-        deliveryStatus,
-        deliveryError,
-        status: deliveryStatus === 'delivered' ? 'delivered' : 'pending',
-        lastDeliveredAt: deliveryStatus === 'delivered' ? new Date() : null
-      });
-    } else {
-      invitation.deliveryStatus = deliveryStatus;
-      invitation.deliveryError = deliveryError;
-      if (deliveryStatus === 'delivered') {
-        invitation.status = 'delivered';
-        invitation.lastDeliveredAt = new Date();
-      }
-      await invitation.save();
-    }
+    const inviteUrl = `${frontendBase}/admin/accept-invitation?token=${rawToken}`;
 
     await recordAudit(req, {
       action: 'ADMIN_INVITATION_CREATED',
@@ -1414,24 +1374,22 @@ export async function inviteTeamMember(req, res, next) {
       metadata: {
         email: normalizedEmail,
         role: targetRole,
-        deliveryStatus,
-        deliveryError: deliveryError || undefined,
         expiresAt: expiresAt.toISOString()
       }
     });
 
     res.status(201).json({
       success: true,
-      message,
-      deliveryStatus,
-      deliveryError: deliveryError || undefined,
+      message: 'Invitation link generated successfully. Copy and share it securely with the invited administrator.',
+      inviteUrl,
       invitation: {
         id: invitation._id,
         email: invitation.email,
         role: invitation.role,
         status: invitation.status,
-        deliveryStatus: invitation.deliveryStatus,
-        deliveryError: invitation.deliveryError,
+        invitedBy: invitation.invitedBy,
+        inviterEmail: invitation.inviterEmail,
+        createdAt: invitation.createdAt,
         expiresAt: invitation.expiresAt
       }
     });
@@ -1477,26 +1435,60 @@ export async function listTeamMembers(req, res, next) {
 }
 
 /**
- * List pending and active administrator invitations.
+ * List administrator invitations with optional email search and status filtering.
+ * Never exposes tokenHash or raw invitation tokens.
  */
 export async function listTeamInvitations(req, res, next) {
   try {
     const mode = getDbMode();
+    const { search = '', status = 'all' } = req.query || {};
+    const now = new Date();
     let invitations = [];
 
     if (mode === 'in-memory-demo') {
       invitations = await inMemoryStore.findAdminInvitations();
     } else {
+      // Automatically mark any expired pending invitations
+      await AdminInvitation.updateMany(
+        { status: { $in: ['pending', 'delivered'] }, expiresAt: { $lte: now } },
+        { $set: { status: 'expired' } }
+      );
+
       invitations = await AdminInvitation.find()
         .select('-tokenHash')
         .sort({ createdAt: -1 })
         .lean();
     }
 
+    const normalizedSearch = String(search || '').trim().toLowerCase();
+    const normalizedStatus = String(status || 'all').trim().toLowerCase();
+
+    const sanitized = invitations
+      .map((inv) => {
+        const isExpired =
+          (inv.status === 'pending' || inv.status === 'delivered') &&
+          new Date(inv.expiresAt) <= now;
+        const effectiveStatus = isExpired ? 'expired' : (inv.status === 'delivered' ? 'pending' : inv.status);
+        const { tokenHash: _omit, ...rest } = inv;
+        return {
+          ...rest,
+          status: effectiveStatus
+        };
+      })
+      .filter((inv) => {
+        if (normalizedSearch && !(inv.email || '').toLowerCase().includes(normalizedSearch)) {
+          return false;
+        }
+        if (normalizedStatus && normalizedStatus !== 'all' && inv.status !== normalizedStatus) {
+          return false;
+        }
+        return true;
+      });
+
     res.json({
       success: true,
-      invitations,
-      total: invitations.length
+      invitations: sanitized,
+      total: sanitized.length
     });
   } catch (error) {
     next(error);
@@ -1504,7 +1496,7 @@ export async function listTeamInvitations(req, res, next) {
 }
 
 /**
- * Resend an existing pending invitation (generates a new token and resets 48h expiration).
+ * Regenerate/replace an existing pending or expired invitation (rotates 24h cryptographic token and returns a new inviteUrl).
  */
 export async function resendTeamInvitation(req, res, next) {
   try {
@@ -1521,7 +1513,7 @@ export async function resendTeamInvitation(req, res, next) {
     if (!invite) {
       return res.status(404).json({
         success: false,
-        message: 'Active invitation not found.'
+        message: 'Invitation not found.'
       });
     }
 
@@ -1539,119 +1531,56 @@ export async function resendTeamInvitation(req, res, next) {
       });
     }
 
-    // Invalidate previous token and generate fresh 32-byte cryptographic token
+    // Invalidate previous token and generate fresh 32-byte cryptographic token (24h expiration)
     const rawToken = crypto.randomBytes(32).toString('hex');
     const tokenHash = crypto.createHash('sha256').update(rawToken).digest('hex');
-    const expiresHours = 48;
+    const expiresHours = 24;
     const expiresAt = new Date(Date.now() + expiresHours * 60 * 60 * 1000);
 
-    invite.tokenHash = tokenHash;
-    invite.expiresAt = expiresAt;
-
-    if (mode !== 'in-memory-demo') {
+    if (mode === 'in-memory-demo') {
+      await inMemoryStore.updateAdminInvitation(invite._id, {
+        tokenHash,
+        expiresAt,
+        status: 'pending',
+        attemptCount: 0
+      });
+      invite.expiresAt = expiresAt;
+      invite.status = 'pending';
+    } else {
+      invite.tokenHash = tokenHash;
+      invite.expiresAt = expiresAt;
+      invite.status = 'pending';
+      invite.attemptCount = 0;
       await invite.save();
     }
 
     const frontendBase = resolveFrontendBaseUrl();
-    const inviteUrl = `${frontendBase}/accept-invitation#token=${rawToken}`;
-
-    const isVercelResend = Boolean(process.env.VERCEL || process.env.VERCEL_ENV || process.env.VERCEL_URL || process.env.VERCEL_BRANCH_URL);
-    if (!isVercelResend && process.env.NODE_ENV !== 'production' && process.env.QA_LOCAL_OUTBOX === 'true') {
-      const activeDb = getDbName();
-      if (activeDb === 'hirevoxa') {
-        console.warn('[QA Outbox Refusal] Writing QA outbox against production database hirevoxa is strictly prohibited.');
-      } else {
-        try {
-          const fs = await import('fs');
-          const path = await import('path');
-          const outboxDir = path.resolve(process.cwd(), 'scratch');
-          if (!fs.existsSync(outboxDir)) fs.mkdirSync(outboxDir, { recursive: true });
-          const outboxPath = path.join(outboxDir, 'qa_email_outbox.json');
-          const existingOutbox = fs.existsSync(outboxPath) ? JSON.parse(fs.readFileSync(outboxPath, 'utf8')) : [];
-          existingOutbox.push({
-            to: invite.email,
-            role: invite.role,
-            inviteUrl,
-            rawToken,
-            resend: true,
-            createdAt: new Date().toISOString()
-          });
-          fs.writeFileSync(outboxPath, JSON.stringify(existingOutbox, null, 2));
-        } catch (err) {
-          console.warn('[QA Outbox Error]', err.message);
-        }
-      }
-    }
-
-    // Email Delivery: Attempt dispatch via configured provider (SMTP / Resend / test transport)
-    const emailResult = await sendAdminInvitationEmail({
-      email: invite.email,
-      role: invite.role,
-      inviteUrl,
-      inviterEmail: req.user.email,
-      expiresHours,
-      resend: true
-    });
-
-    let deliveryStatus = 'blocked';
-    let deliveryError = '';
-    let message = 'email provider not configured; invitation NOT delivered';
-
-    if (emailResult.success) {
-      deliveryStatus = 'delivered';
-      message = `Invitation resent to ${invite.email}.`;
-    } else if (emailResult.tier === 'blocked') {
-      deliveryStatus = 'blocked';
-      deliveryError = emailResult.error || 'Email provider not configured';
-      message = 'email provider not configured; invitation NOT delivered';
-    } else {
-      deliveryStatus = 'failed';
-      deliveryError = emailResult.error || 'Failed to dispatch email';
-      message = `Invitation refreshed, but email delivery failed: ${deliveryError}`;
-    }
-
-    if (mode === 'in-memory-demo') {
-      await inMemoryStore.updateAdminInvitation(invite._id, {
-        deliveryStatus,
-        deliveryError,
-        status: deliveryStatus === 'delivered' ? 'delivered' : 'pending',
-        lastDeliveredAt: deliveryStatus === 'delivered' ? new Date() : null
-      });
-    } else {
-      invite.deliveryStatus = deliveryStatus;
-      invite.deliveryError = deliveryError;
-      if (deliveryStatus === 'delivered') {
-        invite.status = 'delivered';
-        invite.lastDeliveredAt = new Date();
-      }
-      await invite.save();
-    }
+    const inviteUrl = `${frontendBase}/admin/accept-invitation?token=${rawToken}`;
 
     await recordAudit(req, {
-      action: 'ADMIN_INVITATION_RESENT',
+      action: 'ADMIN_INVITATION_REPLACED',
       targetType: 'AdminInvitation',
       targetId: String(invite._id),
       outcome: 'SUCCESS',
       metadata: {
         email: invite.email,
         role: invite.role,
-        deliveryStatus,
-        deliveryError: deliveryError || undefined
+        expiresAt: expiresAt.toISOString()
       }
     });
 
     res.json({
       success: true,
-      message,
-      deliveryStatus,
-      deliveryError: deliveryError || undefined,
+      message: 'Replacement invitation link generated successfully. Copy and share it securely.',
+      inviteUrl,
       invitation: {
         id: invite._id,
         email: invite.email,
         role: invite.role,
         status: invite.status,
-        deliveryStatus: invite.deliveryStatus,
-        deliveryError: invite.deliveryError,
+        invitedBy: invite.invitedBy,
+        inviterEmail: invite.inviterEmail,
+        createdAt: invite.createdAt,
         expiresAt: invite.expiresAt
       }
     });

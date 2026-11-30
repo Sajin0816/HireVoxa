@@ -5,6 +5,7 @@ import {
   getMe,
   demoLogin,
   logout,
+  validateInvitation,
   acceptInvitation,
   forgotPassword,
   resetPassword
@@ -14,7 +15,9 @@ import {
   loginRateLimiter,
   registerRateLimiter,
   forgotPasswordRateLimiter,
-  resetPasswordRateLimiter
+  resetPasswordRateLimiter,
+  invitationValidateRateLimiter,
+  invitationAcceptRateLimiter
 } from '../middleware/rateLimiter.js';
 
 const router = express.Router();
@@ -23,7 +26,8 @@ router.post('/register', registerRateLimiter, register);
 router.post('/login', loginRateLimiter, login);
 router.post('/demo-login', demoLogin);
 router.post('/logout', logout);
-router.post('/accept-invitation', acceptInvitation);
+router.post('/validate-invitation', invitationValidateRateLimiter, validateInvitation);
+router.post('/accept-invitation', invitationAcceptRateLimiter, acceptInvitation);
 router.post('/forgot-password', forgotPasswordRateLimiter, forgotPassword);
 router.post('/reset-password', resetPasswordRateLimiter, resetPassword);
 router.get('/me', protect, getMe);

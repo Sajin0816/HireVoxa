@@ -57,10 +57,22 @@ import {
   revokeSuperAdminAccess,
   transferPlatformOwnership
 } from '../controllers/superAdminController.js';
+import {
+  validateInvitation,
+  acceptInvitation
+} from '../controllers/authController.js';
+import {
+  invitationValidateRateLimiter,
+  invitationAcceptRateLimiter
+} from '../middleware/rateLimiter.js';
 
 const router = express.Router();
 
-// Apply auth protection & live admin database verification to all admin routes
+// Public rate-limited invitation validation & acceptance endpoints (no auth required)
+router.post('/invitations/validate', invitationValidateRateLimiter, validateInvitation);
+router.post('/invitations/accept', invitationAcceptRateLimiter, acceptInvitation);
+
+// Apply auth protection & live admin database verification to all protected admin routes
 router.use(protect, requireAdmin);
 
 // Super Admin Governance & Multi-Super-Admin Management (PRIMARY OWNER ONLY)
@@ -75,6 +87,11 @@ router.post('/super-admins/transfer-ownership', requirePrimaryOwner, transferPla
 router.get('/summary', requirePermission(PERMISSIONS.VIEW_OPERATIONAL_ANALYTICS), getAdminSummary);
 
 // Team Management & Cryptographic Invitations (CRITICAL MODULE)
+router.get('/invitations', requirePermission(PERMISSIONS.MANAGE_TEAM), listTeamInvitations);
+router.post('/invitations', requirePermission(PERMISSIONS.INVITE_ADMIN), inviteTeamMember);
+router.post('/invitations/:id/revoke', requirePermission(PERMISSIONS.REVOKE_ADMIN), revokeTeamInvitation);
+router.post('/invitations/:id/replace', requirePermission(PERMISSIONS.INVITE_ADMIN), resendTeamInvitation);
+
 router.get('/team', requirePermission(PERMISSIONS.MANAGE_TEAM), listTeamMembers);
 router.get('/team/invitations', requirePermission(PERMISSIONS.MANAGE_TEAM), listTeamInvitations);
 router.post('/team/invite', requirePermission(PERMISSIONS.INVITE_ADMIN), inviteTeamMember);

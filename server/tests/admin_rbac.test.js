@@ -332,10 +332,12 @@ describe('Stage 2 & 3: Admin RBAC, Team Management & Access Security Suite', () 
   // ========================================================
   // 8. Email Honesty: Unconfigured Provider Response
   // ========================================================
-  test('8. Email Honesty: invite endpoint reports provider not configured and delivery blocked', async () => {
-    // Ensure email provider is not configured during local test run
+  test('8. Email-Free Invitation: invite endpoint generates secure link without requiring any email API credentials', async () => {
+    // Ensure email provider is completely unconfigured during local test run
     const prevKey = process.env.RESEND_API_KEY;
+    const prevSmtp = process.env.SMTP_HOST;
     delete process.env.RESEND_API_KEY;
+    delete process.env.SMTP_HOST;
 
     try {
       const inviteRes = await request(app)
@@ -347,16 +349,16 @@ describe('Stage 2 & 3: Admin RBAC, Team Management & Access Security Suite', () 
         });
 
       assert.equal(inviteRes.status, 201);
-      assert.equal(inviteRes.body.deliveryStatus, 'blocked');
-      assert.match(
-        inviteRes.body.message,
-        /email provider not configured; invitation NOT delivered/i
-      );
+      assert.equal(inviteRes.body.success, true);
+      assert.ok(inviteRes.body.inviteUrl, 'inviteUrl must be returned for manual sharing');
+      assert.match(inviteRes.body.inviteUrl, /\/admin\/accept-invitation\?token=[a-f0-9]{64}/);
       assert.ok(inviteRes.body.invitation.id);
       assert.equal(inviteRes.body.invitation.email, 'qa.newadmin@hirevoxa.internal');
       assert.equal(inviteRes.body.invitation.role, 'operations_admin');
+      assert.equal(inviteRes.body.invitation.status, 'pending');
     } finally {
       if (prevKey) process.env.RESEND_API_KEY = prevKey;
+      if (prevSmtp) process.env.SMTP_HOST = prevSmtp;
     }
   });
 
