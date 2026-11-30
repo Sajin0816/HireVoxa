@@ -70,7 +70,7 @@ export async function request(endpoint, options = {}) {
     const data = await res.json().catch(() => null);
 
     if (!res.ok) {
-      const errorMsg = data?.error || `API error ${res.status}: ${res.statusText}`;
+      const errorMsg = data?.message || data?.error || `API error ${res.status}: ${res.statusText}`;
       const error = new Error(errorMsg);
       error.status = res.status;
       error.details = data;
@@ -381,6 +381,71 @@ export const api = {
     request('/admin/settings', {
       method: 'PATCH',
       body: JSON.stringify(settingsData)
+    }),
+
+  // Team Management & Access Control
+  getTeamMembers: () => request('/admin/team'),
+  getTeamInvitations: () => request('/admin/team/invitations'),
+  inviteTeamMember: (data) =>
+    request('/admin/team/invite', {
+      method: 'POST',
+      body: JSON.stringify(data)
+    }),
+  resendTeamInvitation: (id) =>
+    request(`/admin/team/invitations/${id}/resend`, {
+      method: 'POST'
+    }),
+  revokeTeamInvitation: (id) =>
+    request(`/admin/team/invitations/${id}`, {
+      method: 'DELETE'
+    }),
+  updateTeamMemberRole: (id, role) =>
+    request(`/admin/team/${id}/role`, {
+      method: 'PATCH',
+      body: JSON.stringify({ role })
+    }),
+  updateTeamMemberStatus: (id, data) =>
+    request(`/admin/team/${id}/status`, {
+      method: 'PATCH',
+      body: JSON.stringify(data)
+    }),
+  revokeTeamMember: (id, data) =>
+    request(`/admin/team/${id}/revoke`, {
+      method: 'POST',
+      body: JSON.stringify(data || {})
+    }),
+  deleteTeamMember: (id) =>
+    request(`/admin/team/${id}`, {
+      method: 'DELETE'
+    }),
+
+  // Email Provider Status & Connectivity
+  getEmailStatus: () => request('/admin/email-status'),
+
+  // Super Admin Governance & Multi-Super-Admin Management
+  getSuperAdmins: () => request('/admin/super-admins'),
+  inviteSuperAdmin: (data) =>
+    request('/admin/super-admins/invite', {
+      method: 'POST',
+      body: JSON.stringify(data)
+    }),
+  resendSuperAdminInvitation: (id) =>
+    request(`/admin/super-admins/invitations/${id}/resend`, {
+      method: 'POST'
+    }),
+  revokeSuperAdminInvitation: (id) =>
+    request(`/admin/super-admins/invitations/${id}`, {
+      method: 'DELETE'
+    }),
+  revokeSuperAdminAccess: (id, data) =>
+    request(`/admin/super-admins/${id}/revoke`, {
+      method: 'POST',
+      body: JSON.stringify(data)
+    }),
+  transferPlatformOwnership: (data) =>
+    request('/admin/super-admins/transfer-ownership', {
+      method: 'POST',
+      body: JSON.stringify(data)
     }),
 
   exportAdminReportCsv: async (type) => {

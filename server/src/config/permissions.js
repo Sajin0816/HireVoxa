@@ -12,7 +12,14 @@ export const ADMIN_ROLES = Object.freeze({
   ANALYST: 'analyst'
 });
 
+export const OWNERSHIP_LEVELS = Object.freeze({
+  PRIMARY_OWNER: 'primary_owner',
+  SUPER_ADMIN: 'super_admin'
+});
+
 export const PERMISSIONS = Object.freeze({
+  MANAGE_SUPER_ADMINS: 'manage_super_admins',
+  TRANSFER_OWNERSHIP: 'transfer_ownership',
   MANAGE_TEAM: 'manage_team',
   INVITE_ADMIN: 'invite_admin',
   REVOKE_ADMIN: 'revoke_admin',
@@ -213,4 +220,58 @@ export function redactSensitiveFields(data, role) {
 
   return clean;
 }
+
+/**
+ * Resolves whether a user object is the Primary Owner of the platform.
+ * Supports both MongoDB documents and in-memory demo objects.
+ * Never relies on hardcoded emails.
+ */
+export async function isPrimaryOwnerUser(userDoc) {
+  if (!userDoc) return false;
+  const role = userDoc.role;
+  if (role !== 'admin') return false;
+
+  const adminRole = normalizeAdminRole(userDoc.adminRole);
+  if (adminRole !== ADMIN_ROLES.SUPER_ADMIN) return false;
+
+  if (userDoc.isPrimaryOwner === true) return true;
+  if (userDoc.isPrimaryOwner === false) return false;
+
+  // For unmigrated legacy records where isPrimaryOwner is not set:
+  try {
+    const { getDbMode } = await import('./db.js');
+    const mode = getDbMode();
+    if (mode === 'mongodb') {
+      const { User } = await import('../models/User.js');
+      const explicitOwner = await User.findOne({ isPrimaryOwner: true }).select('_id');
+      if (explicitOwner) {
+        return String(explicitOwner._id) === String(userDoc._id || userDoc.id);
+      }
+      const oldest = await User.findOne({
+        role: 'admin',
+        status: 'active',
+        $or: [
+          { adminRole: { $in: ['super_admin', 'owner', null, ''] } },
+          { adminRole: { $exists: false } }
+        ]
+      }).sort({ createdAt: 1 }).select('_id');
+
+      return oldest ? String(oldest._id) === String(userDoc._id || userDoc.id) : false;
+    } else {
+      const { inMemoryStore } = await import('../services/inMemoryStore.js');
+      const explicit = (inMemoryStore.users || []).find((u) => u.isPrimaryOwner === true);
+      if (explicit) {
+        return String(explicit._id || explicit.id) === String(userDoc._id || userDoc.id);
+      }
+      const oldest = (inMemoryStore.users || [])
+        .filter((u) => isSuperAdminUser(u) && (u.status || 'active') === 'active')
+        .sort((a, b) => new Date(a.createdAt || 0) - new Date(b.createdAt || 0))[0];
+
+      return oldest ? String(oldest._id || oldest.id) === String(userDoc._id || userDoc.id) : false;
+    }
+  } catch (err) {
+    return false;
+  }
+}
+
 

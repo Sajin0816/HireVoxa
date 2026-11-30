@@ -1,9 +1,8 @@
 import React, { useState } from 'react';
 import { NavLink, Link, Outlet, useNavigate, useLocation } from 'react-router-dom';
-import { BriefcaseBusiness, FileText, LayoutDashboard, LogOut, Menu, MessageSquare, UserRound, X, Bookmark, HelpCircle } from 'lucide-react';
+import { BriefcaseBusiness, FileText, LayoutDashboard, LogOut, Menu, MessageSquare, UserRound, X, Bookmark } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import LogoutModal from '../components/common/LogoutModal';
-import SupportModal from '../components/common/SupportModal';
 
 const links = [
   { label: 'Overview', path: '/candidate', icon: LayoutDashboard, end: true },
@@ -18,7 +17,6 @@ const links = [
 export default function CandidateLayout() {
   const [open, setOpen] = useState(false);
   const [showLogoutModal, setShowLogoutModal] = useState(false);
-  const [showSupportModal, setShowSupportModal] = useState(false);
   const [isLoggingOut, setIsLoggingOut] = useState(false);
   const { user, logout } = useAuth();
   const navigate = useNavigate();
@@ -62,10 +60,9 @@ export default function CandidateLayout() {
             end={end}
             onClick={() => setOpen(false)}
             className={({ isActive }) =>
-              `flex items-center gap-3 rounded-xl px-3.5 py-3 text-sm font-medium border transition-all duration-200 ${
-                isActive
-                  ? 'bg-[#202020] text-[#FFFFFF] border-[#303030] shadow-sm'
-                  : 'border-transparent text-[#8E8E8E] hover:bg-[#171717] hover:text-[#F5F5F5] hover:border-[#222222]'
+              `flex items-center gap-3 rounded-xl px-3.5 py-3 text-sm font-medium border transition-all duration-200 ${isActive
+                ? 'bg-[#202020] text-[#FFFFFF] border-[#303030] shadow-sm'
+                : 'border-transparent text-[#8E8E8E] hover:bg-[#171717] hover:text-[#F5F5F5] hover:border-[#222222]'
               }`
             }
           >
@@ -74,15 +71,8 @@ export default function CandidateLayout() {
           </NavLink>
         ))}
       </nav>
-      <div className="border-t border-[#303030] p-3 space-y-1">
-        <button
-          type="button"
-          onClick={() => setShowSupportModal(true)}
-          className="flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-xs text-[#8E8E8E] hover:bg-[#171717] hover:text-[#F5F5F5] cursor-pointer transition-colors"
-        >
-          <HelpCircle className="h-4 w-4 text-emerald-400" /> Help & Support
-        </button>
-        <Link to="/" className="block rounded-xl px-3 py-2.5 text-xs text-[#8E8E8E] hover:bg-[#171717] hover:text-[#F5F5F5]">Public site</Link>
+      <div className="border-t border-[#303030] p-3">
+        <Link to="/" className="mb-1 block rounded-xl px-3 py-2.5 text-xs text-[#8E8E8E] hover:bg-[#171717] hover:text-[#F5F5F5]">Public site</Link>
         <button
           type="button"
           onClick={handleOpenLogout}
@@ -118,12 +108,6 @@ export default function CandidateLayout() {
           </div>
         </main>
       </div>
-
-      {/* Support & Help Modal */}
-      <SupportModal
-        isOpen={showSupportModal}
-        onClose={() => setShowSupportModal(false)}
-      />
 
       {/* Global Logout Confirmation Modal */}
       <LogoutModal

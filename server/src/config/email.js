@@ -20,21 +20,83 @@ export function getResendApiKey() {
 }
 
 /**
- * Checks whether transactional email is configured with an active provider key.
+ * Returns the configured SMTP configuration or null.
+ * Never throws or logs credentials.
+ */
+export function getSmtpConfig() {
+  const host = process.env.SMTP_HOST;
+  const user = process.env.SMTP_USER;
+  const pass = process.env.SMTP_PASS;
+  if (
+    typeof host === 'string' && host.trim() !== '' &&
+    typeof user === 'string' && user.trim() !== '' &&
+    typeof pass === 'string' && pass.trim() !== ''
+  ) {
+    const port = parseInt(process.env.SMTP_PORT, 10) || 587;
+    const secure = process.env.SMTP_SECURE === 'true' || port === 465;
+    return {
+      host: host.trim(),
+      port,
+      secure,
+      user: user.trim(),
+      pass: pass.trim()
+    };
+  }
+  return null;
+}
+
+/**
+ * Returns the active email provider type: 'smtp', 'resend', 'test', or 'none'.
+ */
+export function getEmailProviderType() {
+  if (getSmtpConfig()) return 'smtp';
+  if (getResendApiKey()) return 'resend';
+  if (isEmailTestMode()) return 'test';
+  return 'none';
+}
+
+/**
+ * Checks whether transactional email is configured with an active provider key or SMTP host.
  */
 export function isEmailConfigured() {
-  return Boolean(getResendApiKey());
+  return Boolean(getResendApiKey() || getSmtpConfig());
 }
 
 /**
  * Determines whether email service is running in mock/test mode.
- * Evaluates test environment or explicit EMAIL_TEST_MODE flag.
+ * Evaluates test environment or explicit EMAIL_TEST_MODE / EMAIL_TEST_TRANSPORT flags.
  */
 export function isEmailTestMode() {
-  if (process.env.NODE_ENV === 'test' || process.env.EMAIL_TEST_MODE === 'true') {
-    return true;
-  }
-  return !isEmailConfigured();
+  return (
+    process.env.EMAIL_TEST_MODE === 'true' ||
+    process.env.EMAIL_TEST_TRANSPORT === 'true'
+  );
+}
+
+/**
+ * Returns a sanitized provider status report for health monitoring and UI display.
+ * Strictly avoids exposing passwords, tokens, or private keys.
+ */
+export function getEmailProviderStatus() {
+  const smtp = getSmtpConfig();
+  const provider = getEmailProviderType();
+  const configured = isEmailConfigured();
+  const testMode = isEmailTestMode();
+  const from = getEmailFrom();
+
+  return {
+    configured,
+    provider,
+    testMode,
+    sender: from,
+    fromAddress: from,
+    smtpHost: smtp ? smtp.host : null,
+    smtpPort: smtp ? smtp.port : null,
+    smtpSecure: smtp ? smtp.secure : null,
+    hasSmtpAuth: Boolean(smtp),
+    hasResendApiKey: Boolean(getResendApiKey()),
+    status: configured ? 'ready' : (testMode ? 'test-mode' : 'unconfigured')
+  };
 }
 
 /**

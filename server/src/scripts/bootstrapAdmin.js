@@ -23,7 +23,9 @@
  */
 
 import readline from 'readline';
+import { Writable } from 'stream';
 import bcrypt from 'bcryptjs';
+import mongoose from 'mongoose';
 import { connectDB, disconnectDB, getDbMode, getDbName, resolveDbName } from '../config/db.js';
 import { User } from '../models/User.js';
 import { AuditLog } from '../models/AuditLog.js';
@@ -68,42 +70,36 @@ export function validatePassword(password) {
 
 function promptHidden(query) {
   return new Promise((resolve) => {
-    const rl = readline.createInterface({
-      input: process.stdin,
-      output: process.stdout
+    let muted = false;
+    const mutableStdout = new Writable({
+      write(chunk, encoding, callback) {
+        if (!muted) {
+          process.stdout.write(chunk, encoding);
+        }
+        callback();
+      }
     });
 
-    if (process.stdin.isTTY) {
-      process.stdout.write(query);
-      let buffer = '';
-      const onData = (char) => {
-        char = char.toString();
-        switch (char) {
-          case '\n':
-          case '\r':
-          case '\u0004':
-            process.stdin.removeListener('data', onData);
-            break;
-          case '\u0003': // Ctrl+C
-            process.exit(1);
-            break;
-          default:
-            buffer += char;
-            break;
-        }
-      };
-      process.stdin.on('data', onData);
+    const isTTY = Boolean(process.stdin.isTTY);
+    const rl = readline.createInterface({
+      input: process.stdin,
+      output: isTTY ? mutableStdout : process.stdout,
+      terminal: isTTY
+    });
 
-      rl.question('', () => {
-        rl.close();
-        resolve(buffer);
-      });
-    } else {
-      rl.question(query, (answer) => {
-        rl.close();
-        resolve(answer.trim());
-      });
+    process.stdout.write(query);
+    if (isTTY) {
+      muted = true;
     }
+
+    rl.question('', (answer) => {
+      if (isTTY) {
+        muted = false;
+        process.stdout.write('\n');
+      }
+      rl.close();
+      resolve(answer.trim());
+    });
   });
 }
 
@@ -246,6 +242,7 @@ async function createNewSuperAdmin(mode, userData) {
       password: userData.password,
       role: 'admin',
       adminRole: ADMIN_ROLES.SUPER_ADMIN,
+      isPrimaryOwner: true,
       status: 'active',
       companyName: 'GitNexus Ops',
       companyId: ''
@@ -258,6 +255,7 @@ async function createNewSuperAdmin(mode, userData) {
       password: bcrypt.hashSync(userData.password, 10),
       role: 'admin',
       adminRole: ADMIN_ROLES.SUPER_ADMIN,
+      isPrimaryOwner: true,
       status: 'active',
       companyName: 'GitNexus Ops',
       companyId: '',
@@ -346,7 +344,7 @@ export async function runBootstrap(customArgs = null) {
         reason: 'Production execution blocked: Missing mandatory environment variable ALLOW_PRODUCTION_BOOTSTRAP=true.',
         details: { targetDb, attemptedEmail: email || restoreEmail }
       });
-      await disconnectDB().catch(() => {});
+      await disconnectDB().catch(() => { });
       console.error("FATAL ERROR: Bootstrap execution against production database 'hirevoxa' is blocked by default safety policy.");
       console.error("To authorize execution on production, set ALLOW_PRODUCTION_BOOTSTRAP=true in your environment.");
       if (!customArgs) process.exit(1);
@@ -360,7 +358,7 @@ export async function runBootstrap(customArgs = null) {
         reason: 'Production execution blocked: An environment variable alone is not sufficient protection. Missing mandatory CLI flag --production-emergency-override.',
         details: { targetDb, attemptedEmail: email || restoreEmail }
       });
-      await disconnectDB().catch(() => {});
+      await disconnectDB().catch(() => { });
       console.error('FATAL ERROR: An environment variable alone is not sufficient protection for production operations.');
       console.error('Explicit CLI flag --production-emergency-override is required to proceed.');
       if (!customArgs) process.exit(1);
@@ -381,7 +379,7 @@ export async function runBootstrap(customArgs = null) {
         reason: 'Production emergency confirmation phrase mismatch.',
         details: { targetDb, attemptedEmail: email || restoreEmail }
       });
-      await disconnectDB().catch(() => {});
+      await disconnectDB().catch(() => { });
       console.error('[Production Aborted] Production emergency confirmation phrase mismatch.');
       if (!customArgs) process.exit(1);
       throw new Error('Production emergency confirmation phrase mismatch. Operation halted.');
@@ -401,7 +399,7 @@ export async function runBootstrap(customArgs = null) {
         reason: "Target database confirmation must explicitly match 'hirevoxa'.",
         details: { targetDb, confirmedDb: confirmDb }
       });
-      await disconnectDB().catch(() => {});
+      await disconnectDB().catch(() => { });
       console.error("FATAL ERROR: Target database confirmation must explicitly match 'hirevoxa'.");
       if (!customArgs) process.exit(1);
       throw new Error("Production execution blocked: Target database confirmation must explicitly match 'hirevoxa'.");
@@ -421,7 +419,7 @@ export async function runBootstrap(customArgs = null) {
         reason: "Target environment confirmation must explicitly match 'production'.",
         details: { activeEnv, confirmedEnv: confirmEnv }
       });
-      await disconnectDB().catch(() => {});
+      await disconnectDB().catch(() => { });
       console.error("FATAL ERROR: Target environment confirmation must explicitly match 'production'.");
       if (!customArgs) process.exit(1);
       throw new Error("Production execution blocked: Target environment confirmation must explicitly match 'production'.");
@@ -535,28 +533,73 @@ export async function runBootstrap(customArgs = null) {
         throw new Error('Rollback confirmation phrase mismatch. Operation halted.');
       }
 
-      // Demote current Super Admin -> suspended, operations_admin
-      await saveOrUpdateUser(mode, existingSuperAdmin, {
-        status: 'suspended',
-        adminRole: ADMIN_ROLES.OPERATIONS_ADMIN,
-        suspendedReason: 'Super Admin authority rolled back to previous owner via CLI.',
-        suspendedAt: new Date()
-      });
+      let restoredUser;
+      if (mode === 'mongodb') {
+        const session = await mongoose.startSession();
+        try {
+          await session.withTransaction(async () => {
+            const freshExisting = await User.findById(existingSuperAdmin._id).session(session);
+            if (freshExisting) {
+              freshExisting.isPrimaryOwner = false;
+              freshExisting.adminRole = ADMIN_ROLES.OPERATIONS_ADMIN;
+              freshExisting.status = 'suspended';
+              freshExisting.suspendedReason = 'Super Admin authority rolled back to previous owner via CLI.';
+              freshExisting.suspendedAt = new Date();
+              freshExisting.tokenVersion = (freshExisting.tokenVersion || 0) + 1;
+              await freshExisting.save({ session });
+            }
 
-      // Restore target user -> active, super_admin
-      const restoreUpdates = {
-        role: 'admin',
-        adminRole: ADMIN_ROLES.SUPER_ADMIN,
-        status: 'active',
-        suspendedReason: '',
-        suspendedAt: null,
-        failedLoginAttempts: 0,
-        lockoutUntil: null
-      };
-      if (password) {
-        restoreUpdates.password = password;
+            const freshTarget = await User.findById(targetToRestore._id).session(session);
+            if (!freshTarget) throw new Error('Target user to restore not found in database session.');
+            freshTarget.role = 'admin';
+            freshTarget.adminRole = ADMIN_ROLES.SUPER_ADMIN;
+            freshTarget.isPrimaryOwner = true;
+            freshTarget.status = 'active';
+            freshTarget.suspendedReason = '';
+            freshTarget.suspendedAt = null;
+            freshTarget.failedLoginAttempts = 0;
+            freshTarget.lockoutUntil = null;
+            freshTarget.tokenVersion = (freshTarget.tokenVersion || 0) + 1;
+            if (password) {
+              freshTarget.password = password;
+            }
+            await freshTarget.save({ session });
+            restoredUser = freshTarget;
+
+            const ownerCount = await User.countDocuments({ isPrimaryOwner: true }).session(session);
+            if (ownerCount !== 1) {
+              throw new Error(`Integrity invariant violated during rollback: expected 1 Primary Owner, found ${ownerCount}.`);
+            }
+          });
+        } finally {
+          await session.endSession();
+        }
+      } else {
+        // Demote current Super Admin -> suspended, operations_admin
+        await saveOrUpdateUser(mode, existingSuperAdmin, {
+          status: 'suspended',
+          adminRole: ADMIN_ROLES.OPERATIONS_ADMIN,
+          isPrimaryOwner: false,
+          suspendedReason: 'Super Admin authority rolled back to previous owner via CLI.',
+          suspendedAt: new Date()
+        });
+
+        // Restore target user -> active, super_admin, primary_owner
+        const restoreUpdates = {
+          role: 'admin',
+          adminRole: ADMIN_ROLES.SUPER_ADMIN,
+          isPrimaryOwner: true,
+          status: 'active',
+          suspendedReason: '',
+          suspendedAt: null,
+          failedLoginAttempts: 0,
+          lockoutUntil: null
+        };
+        if (password) {
+          restoreUpdates.password = password;
+        }
+        restoredUser = await saveOrUpdateUser(mode, targetToRestore, restoreUpdates);
       }
-      const restoredUser = await saveOrUpdateUser(mode, targetToRestore, restoreUpdates);
 
       await safeLogAudit(mode, {
         action: 'ADMIN_RECOVERY_ROLLBACK',
@@ -575,7 +618,7 @@ export async function runBootstrap(customArgs = null) {
       });
 
       console.log(`[Rollback Succeeded] Restored Super Admin authority to ${restoreEmail}. Previous Super Admin ${existingSuperAdmin.email} is suspended.`);
-      await disconnectDB().catch(() => {});
+      await disconnectDB().catch(() => { });
       return restoredUser;
     }
 
@@ -592,7 +635,7 @@ export async function runBootstrap(customArgs = null) {
       console.error(`[Bootstrap Locked] An active Super Admin already exists (${existingSuperAdmin.email}).`);
       console.error('Additional administrators must be invited through Team Management in the Admin Panel.');
       console.error('To recover an inaccessible instance, rerun with --force-recovery and provide the recovery confirmation phrase.');
-      await disconnectDB().catch(() => {});
+      await disconnectDB().catch(() => { });
       if (!customArgs) process.exit(1);
       throw new Error('Single-Super-Admin lock active');
     }
@@ -611,7 +654,7 @@ export async function runBootstrap(customArgs = null) {
           reason: 'Super Admin replacement blocked: missing explicit --replace-super-admin flag.',
           details: { requestedEmail: email, existingSuperAdmin: existingSuperAdmin.email, targetDb }
         });
-        await disconnectDB().catch(() => {});
+        await disconnectDB().catch(() => { });
         console.error(`[Recovery Blocked] Existing Super Admin (${existingSuperAdmin.email}) differs from requested recovery email (${email}).`);
         console.error('Replacing an active Super Admin with a different identity requires explicit flag --replace-super-admin and dual confirmation.');
         if (!customArgs) process.exit(1);
@@ -635,7 +678,7 @@ export async function runBootstrap(customArgs = null) {
             reason: `Current administrator identity confirmation mismatch (${cAdmin} vs ${existingSuperAdmin.email}).`,
             details: { targetDb, requestedEmail: email }
           });
-          await disconnectDB().catch(() => {});
+          await disconnectDB().catch(() => { });
           if (!customArgs) process.exit(1);
           throw new Error(`Confirmation mismatch: Current administrator identity does not match existing Super Admin (${existingSuperAdmin.email}).`);
         }
@@ -653,7 +696,7 @@ export async function runBootstrap(customArgs = null) {
             reason: `Replacement administrator identity confirmation mismatch (${rAdmin} vs ${email}).`,
             details: { targetDb, existingSuperAdmin: existingSuperAdmin.email }
           });
-          await disconnectDB().catch(() => {});
+          await disconnectDB().catch(() => { });
           if (!customArgs) process.exit(1);
           throw new Error(`Confirmation mismatch: Replacement administrator identity does not match requested email (${email}).`);
         }
@@ -673,7 +716,7 @@ export async function runBootstrap(customArgs = null) {
           reason: `Target database confirmation mismatch (${tDb} vs ${targetDb}).`,
           details: { email, existingSuperAdmin: existingSuperAdmin.email }
         });
-        await disconnectDB().catch(() => {});
+        await disconnectDB().catch(() => { });
         if (!customArgs) process.exit(1);
         throw new Error(`Confirmation mismatch: Target database does not match connected database (${targetDb}).`);
       }
@@ -692,7 +735,7 @@ export async function runBootstrap(customArgs = null) {
           reason: `Target environment confirmation mismatch (${tEnv} vs ${activeEnv}).`,
           details: { email, targetDb }
         });
-        await disconnectDB().catch(() => {});
+        await disconnectDB().catch(() => { });
         if (!customArgs) process.exit(1);
         throw new Error(`Confirmation mismatch: Target environment does not match active environment (${activeEnv}).`);
       }
@@ -711,7 +754,7 @@ export async function runBootstrap(customArgs = null) {
           reason: 'Recovery confirmation phrase mismatch.',
           details: { email, existingSuperAdmin: existingSuperAdmin.email, targetDb }
         });
-        await disconnectDB().catch(() => {});
+        await disconnectDB().catch(() => { });
         console.error('[Recovery Aborted] Confirmation phrase mismatch. Emergency recovery halted.');
         if (!customArgs) process.exit(1);
         throw new Error('Recovery confirmation phrase mismatch');
@@ -739,17 +782,96 @@ export async function runBootstrap(customArgs = null) {
         });
 
         console.log(`[Bootstrap Recovery] Successfully reset credentials for existing Super Admin: ${email}`);
-        await disconnectDB().catch(() => {});
+        await disconnectDB().catch(() => { });
         return updated;
       } else {
         // Replacement of Super Admin with DIFFERENT email
         // Demote and suspend previous Super Admin to preserve Single-Super-Admin invariant and history
-        await saveOrUpdateUser(mode, existingSuperAdmin, {
-          status: 'suspended',
-          adminRole: ADMIN_ROLES.OPERATIONS_ADMIN,
-          suspendedReason: `Superseded by emergency recovery replacement: ${email}`,
-          suspendedAt: new Date()
-        });
+        let targetUser;
+
+        if (mode === 'mongodb') {
+          const session = await mongoose.startSession();
+          try {
+            await session.withTransaction(async () => {
+              const freshExisting = await User.findById(existingSuperAdmin._id).session(session);
+              if (!freshExisting || !freshExisting.isPrimaryOwner) {
+                throw new Error('Integrity check failed: Existing Super Admin is no longer the active Primary Owner.');
+              }
+
+              freshExisting.isPrimaryOwner = false;
+              freshExisting.adminRole = ADMIN_ROLES.OPERATIONS_ADMIN;
+              freshExisting.status = 'suspended';
+              freshExisting.suspendedReason = `Superseded by emergency recovery replacement: ${email}`;
+              freshExisting.suspendedAt = new Date();
+              freshExisting.tokenVersion = (freshExisting.tokenVersion || 0) + 1;
+              await freshExisting.save({ session });
+
+              let existingTarget = await User.findOne({ email }).session(session);
+              if (existingTarget) {
+                existingTarget.role = 'admin';
+                existingTarget.adminRole = ADMIN_ROLES.SUPER_ADMIN;
+                existingTarget.isPrimaryOwner = true;
+                existingTarget.status = 'active';
+                existingTarget.password = password;
+                existingTarget.failedLoginAttempts = 0;
+                existingTarget.lockoutUntil = null;
+                existingTarget.suspendedReason = '';
+                existingTarget.suspendedAt = null;
+                existingTarget.tokenVersion = (existingTarget.tokenVersion || 0) + 1;
+                await existingTarget.save({ session });
+                targetUser = existingTarget;
+              } else {
+                const newUser = new User({
+                  name,
+                  email,
+                  password,
+                  role: 'admin',
+                  adminRole: ADMIN_ROLES.SUPER_ADMIN,
+                  isPrimaryOwner: true,
+                  status: 'active',
+                  companyName: 'GitNexus Ops',
+                  companyId: '',
+                  tokenVersion: 1
+                });
+                await newUser.save({ session });
+                targetUser = newUser;
+              }
+
+              const ownerCount = await User.countDocuments({ isPrimaryOwner: true }).session(session);
+              if (ownerCount !== 1) {
+                throw new Error(`Integrity invariant violated: expected 1 Primary Owner, found ${ownerCount}.`);
+              }
+            });
+          } finally {
+            await session.endSession();
+          }
+        } else {
+          // in-memory fallback
+          await saveOrUpdateUser(mode, existingSuperAdmin, {
+            status: 'suspended',
+            adminRole: ADMIN_ROLES.OPERATIONS_ADMIN,
+            isPrimaryOwner: false,
+            suspendedReason: `Superseded by emergency recovery replacement: ${email}`,
+            suspendedAt: new Date()
+          });
+
+          targetUser = await findUserByEmail(mode, email);
+          if (targetUser) {
+            targetUser = await saveOrUpdateUser(mode, targetUser, {
+              role: 'admin',
+              adminRole: ADMIN_ROLES.SUPER_ADMIN,
+              isPrimaryOwner: true,
+              status: 'active',
+              password,
+              failedLoginAttempts: 0,
+              lockoutUntil: null,
+              suspendedReason: '',
+              suspendedAt: null
+            });
+          } else {
+            targetUser = await createNewSuperAdmin(mode, { name, email, password });
+          }
+        }
 
         await safeLogAudit(mode, {
           action: 'ADMIN_STATUS_UPDATED',
@@ -758,23 +880,6 @@ export async function runBootstrap(customArgs = null) {
           targetId: String(existingSuperAdmin._id),
           details: { previousSuperAdmin: existingSuperAdmin.email, replacedBy: email, targetDb }
         });
-
-        // Provision replacement user
-        let targetUser = await findUserByEmail(mode, email);
-        if (targetUser) {
-          targetUser = await saveOrUpdateUser(mode, targetUser, {
-            role: 'admin',
-            adminRole: ADMIN_ROLES.SUPER_ADMIN,
-            status: 'active',
-            password,
-            failedLoginAttempts: 0,
-            lockoutUntil: null,
-            suspendedReason: '',
-            suspendedAt: null
-          });
-        } else {
-          targetUser = await createNewSuperAdmin(mode, { name, email, password });
-        }
 
         await safeLogAudit(mode, {
           action: 'ADMIN_BOOTSTRAP_RECOVERY',
@@ -785,7 +890,7 @@ export async function runBootstrap(customArgs = null) {
         });
 
         console.log(`[Bootstrap Recovery] Successfully provisioned replacement Super Admin account: ${email}`);
-        await disconnectDB().catch(() => {});
+        await disconnectDB().catch(() => { });
         return targetUser;
       }
     }
@@ -798,6 +903,7 @@ export async function runBootstrap(customArgs = null) {
       targetUser = await saveOrUpdateUser(mode, targetUser, {
         role: 'admin',
         adminRole: ADMIN_ROLES.SUPER_ADMIN,
+        isPrimaryOwner: true,
         status: 'active',
         password,
         failedLoginAttempts: 0,
@@ -817,11 +923,11 @@ export async function runBootstrap(customArgs = null) {
     });
 
     console.log(`[Bootstrap] Successfully created Super Admin: ${email}`);
-    await disconnectDB().catch(() => {});
+    await disconnectDB().catch(() => { });
     return targetUser;
   } catch (err) {
     console.error(`[Bootstrap ERROR] ${err.message}`);
-    await disconnectDB().catch(() => {});
+    await disconnectDB().catch(() => { });
     if (!customArgs) process.exit(1);
     throw err;
   }

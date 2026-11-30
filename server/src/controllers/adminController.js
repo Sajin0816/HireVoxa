@@ -21,10 +21,11 @@ import {
   hasPermission,
   redactSensitiveFields,
   SUPER_ADMIN_MONGO_CRITERIA,
-  isSuperAdminUser
+  isSuperAdminUser,
+  isPrimaryOwnerUser
 } from '../config/permissions.js';
-import { resolveFrontendBaseUrl, isEmailConfigured } from '../config/email.js';
-import { sendAdminInvitationEmail } from '../services/emailService.js';
+import { resolveFrontendBaseUrl, isEmailConfigured, getEmailProviderStatus } from '../config/email.js';
+import { sendAdminInvitationEmail, verifyEmailProviderConnection } from '../services/emailService.js';
 
 // Helper to record audit logs in append-only manner
 export async function recordAudit(req, {
@@ -1219,12 +1220,13 @@ export async function inviteTeamMember(req, res, next) {
 
     const mode = getDbMode();
 
-    // Role Escalation Rule: Only a Super Admin can invite another Super Admin, requiring password re-entry
+    // Role Escalation Rule: Only the Primary Owner can invite a Super Admin, requiring password re-entry
     if (targetRole === ADMIN_ROLES.SUPER_ADMIN) {
-      if (req.user.adminRole !== ADMIN_ROLES.SUPER_ADMIN) {
+      const isOwner = await isPrimaryOwnerUser(req.adminUser || req.user);
+      if (!isOwner) {
         return res.status(403).json({
           success: false,
-          message: 'Only an active Super Admin can invite another Super Admin.'
+          message: 'Only the Primary Owner can invite a Super Admin.'
         });
       }
 
@@ -1361,21 +1363,47 @@ export async function inviteTeamMember(req, res, next) {
       }
     }
 
-    // Email Delivery Honesty (Amendment 4):
-    // If provider is unconfigured, return honest failure message; delivery stays blocked.
+    // Email Delivery: Attempt dispatch via configured provider (SMTP / Resend / test transport)
+    const emailResult = await sendAdminInvitationEmail({
+      email: normalizedEmail,
+      role: targetRole,
+      inviteUrl,
+      inviterEmail: req.user.email,
+      expiresHours
+    });
+
     let deliveryStatus = 'blocked';
+    let deliveryError = '';
     let message = 'email provider not configured; invitation NOT delivered';
 
-    if (isEmailConfigured()) {
-      await sendAdminInvitationEmail({
-        email: normalizedEmail,
-        role: targetRole,
-        inviteUrl,
-        inviterEmail: req.user.email,
-        expiresHours
-      });
+    if (emailResult.success) {
       deliveryStatus = 'delivered';
       message = `Invitation successfully dispatched to ${normalizedEmail}.`;
+    } else if (emailResult.tier === 'blocked') {
+      deliveryStatus = 'blocked';
+      deliveryError = emailResult.error || 'Email provider not configured';
+      message = 'email provider not configured; invitation NOT delivered';
+    } else {
+      deliveryStatus = 'failed';
+      deliveryError = emailResult.error || 'Failed to dispatch email';
+      message = `Invitation created, but email delivery failed: ${deliveryError}`;
+    }
+
+    if (mode === 'in-memory-demo') {
+      await inMemoryStore.updateAdminInvitation(invitation._id, {
+        deliveryStatus,
+        deliveryError,
+        status: deliveryStatus === 'delivered' ? 'delivered' : 'pending',
+        lastDeliveredAt: deliveryStatus === 'delivered' ? new Date() : null
+      });
+    } else {
+      invitation.deliveryStatus = deliveryStatus;
+      invitation.deliveryError = deliveryError;
+      if (deliveryStatus === 'delivered') {
+        invitation.status = 'delivered';
+        invitation.lastDeliveredAt = new Date();
+      }
+      await invitation.save();
     }
 
     await recordAudit(req, {
@@ -1387,6 +1415,7 @@ export async function inviteTeamMember(req, res, next) {
         email: normalizedEmail,
         role: targetRole,
         deliveryStatus,
+        deliveryError: deliveryError || undefined,
         expiresAt: expiresAt.toISOString()
       }
     });
@@ -1395,11 +1424,14 @@ export async function inviteTeamMember(req, res, next) {
       success: true,
       message,
       deliveryStatus,
+      deliveryError: deliveryError || undefined,
       invitation: {
         id: invitation._id,
         email: invitation.email,
         role: invitation.role,
         status: invitation.status,
+        deliveryStatus: invitation.deliveryStatus,
+        deliveryError: invitation.deliveryError,
         expiresAt: invitation.expiresAt
       }
     });
@@ -1436,6 +1468,7 @@ export async function listTeamMembers(req, res, next) {
     res.json({
       success: true,
       team,
+      members: team,
       total: team.length
     });
   } catch (error) {
@@ -1485,10 +1518,24 @@ export async function resendTeamInvitation(req, res, next) {
       invite = await AdminInvitation.findById(id);
     }
 
-    if (!invite || invite.status !== 'pending') {
+    if (!invite) {
+      return res.status(404).json({
+        success: false,
+        message: 'Active invitation not found.'
+      });
+    }
+
+    if (invite.status === 'accepted') {
       return res.status(400).json({
         success: false,
-        message: 'Active pending invitation not found.'
+        message: 'Invitation has already been accepted.'
+      });
+    }
+
+    if (invite.status === 'revoked') {
+      return res.status(400).json({
+        success: false,
+        message: 'Invitation has been revoked. Create a new invitation instead.'
       });
     }
 
@@ -1536,19 +1583,48 @@ export async function resendTeamInvitation(req, res, next) {
       }
     }
 
+    // Email Delivery: Attempt dispatch via configured provider (SMTP / Resend / test transport)
+    const emailResult = await sendAdminInvitationEmail({
+      email: invite.email,
+      role: invite.role,
+      inviteUrl,
+      inviterEmail: req.user.email,
+      expiresHours,
+      resend: true
+    });
+
     let deliveryStatus = 'blocked';
+    let deliveryError = '';
     let message = 'email provider not configured; invitation NOT delivered';
 
-    if (isEmailConfigured()) {
-      await sendAdminInvitationEmail({
-        email: invite.email,
-        role: invite.role,
-        inviteUrl,
-        inviterEmail: req.user.email,
-        expiresHours
-      });
+    if (emailResult.success) {
       deliveryStatus = 'delivered';
       message = `Invitation resent to ${invite.email}.`;
+    } else if (emailResult.tier === 'blocked') {
+      deliveryStatus = 'blocked';
+      deliveryError = emailResult.error || 'Email provider not configured';
+      message = 'email provider not configured; invitation NOT delivered';
+    } else {
+      deliveryStatus = 'failed';
+      deliveryError = emailResult.error || 'Failed to dispatch email';
+      message = `Invitation refreshed, but email delivery failed: ${deliveryError}`;
+    }
+
+    if (mode === 'in-memory-demo') {
+      await inMemoryStore.updateAdminInvitation(invite._id, {
+        deliveryStatus,
+        deliveryError,
+        status: deliveryStatus === 'delivered' ? 'delivered' : 'pending',
+        lastDeliveredAt: deliveryStatus === 'delivered' ? new Date() : null
+      });
+    } else {
+      invite.deliveryStatus = deliveryStatus;
+      invite.deliveryError = deliveryError;
+      if (deliveryStatus === 'delivered') {
+        invite.status = 'delivered';
+        invite.lastDeliveredAt = new Date();
+      }
+      await invite.save();
     }
 
     await recordAudit(req, {
@@ -1556,18 +1632,26 @@ export async function resendTeamInvitation(req, res, next) {
       targetType: 'AdminInvitation',
       targetId: String(invite._id),
       outcome: 'SUCCESS',
-      metadata: { email: invite.email, role: invite.role, deliveryStatus }
+      metadata: {
+        email: invite.email,
+        role: invite.role,
+        deliveryStatus,
+        deliveryError: deliveryError || undefined
+      }
     });
 
     res.json({
       success: true,
       message,
       deliveryStatus,
+      deliveryError: deliveryError || undefined,
       invitation: {
         id: invite._id,
         email: invite.email,
         role: invite.role,
         status: invite.status,
+        deliveryStatus: invite.deliveryStatus,
+        deliveryError: invite.deliveryError,
         expiresAt: invite.expiresAt
       }
     });
@@ -1586,13 +1670,20 @@ export async function revokeTeamInvitation(req, res, next) {
 
     let invite = null;
     if (mode === 'in-memory-demo') {
+      const existing = await inMemoryStore.findAdminInvitationById(id);
+      if (!existing || ['accepted', 'revoked'].includes(existing.status)) {
+        return res.status(400).json({
+          success: false,
+          message: 'Active invitation not found or already revoked/accepted.'
+        });
+      }
       invite = await inMemoryStore.updateAdminInvitation(id, {
         status: 'revoked',
         revokedAt: new Date()
       });
     } else {
       invite = await AdminInvitation.findOneAndUpdate(
-        { _id: id, status: 'pending' },
+        { _id: id, status: { $in: ['pending', 'delivered', 'delivery_failed'] } },
         { $set: { status: 'revoked', revokedAt: new Date() } },
         { new: true }
       );
@@ -1601,7 +1692,7 @@ export async function revokeTeamInvitation(req, res, next) {
     if (!invite) {
       return res.status(400).json({
         success: false,
-        message: 'Pending invitation not found or already revoked/accepted.'
+        message: 'Active invitation not found or already revoked/accepted.'
       });
     }
 
@@ -1680,23 +1771,7 @@ export async function updateTeamMemberRole(req, res, next) {
       });
     }
 
-    // Protection 2: Operations Admin cannot modify Super Admin
-    if (actorRole === ADMIN_ROLES.OPERATIONS_ADMIN && targetRole === ADMIN_ROLES.SUPER_ADMIN) {
-      return res.status(403).json({
-        success: false,
-        message: 'Operations Admin cannot modify Super Admin accounts.'
-      });
-    }
-
-    // Protection 3: Promoting to Super Admin requires Super Admin actor
-    if (actorRole !== ADMIN_ROLES.SUPER_ADMIN && newRole === ADMIN_ROLES.SUPER_ADMIN) {
-      return res.status(403).json({
-        success: false,
-        message: 'Only a Super Admin can promote another Super Admin.'
-      });
-    }
-
-    // Protection 4: Last active Super Admin demotion safeguard
+    // Protection 1.5: Last active Super Admin demotion safeguard
     if (targetRole === ADMIN_ROLES.SUPER_ADMIN && newRole !== ADMIN_ROLES.SUPER_ADMIN) {
       let remainingSuperAdmins = 0;
       if (mode === 'in-memory-demo') {
@@ -1722,7 +1797,48 @@ export async function updateTeamMemberRole(req, res, next) {
       }
     }
 
+    // Protection 2: Primary Owner cannot be demoted or modified through team management
+    const isTargetPrimaryOwner = await isPrimaryOwnerUser(targetUser);
+    if (isTargetPrimaryOwner) {
+      return res.status(403).json({
+        success: false,
+        message: 'The Primary Owner cannot be demoted, suspended, or modified through team management.'
+      });
+    }
+
+    // Protection 2.5: Operations Admin cannot modify Super Admin
+    if (actorRole === ADMIN_ROLES.OPERATIONS_ADMIN && targetRole === ADMIN_ROLES.SUPER_ADMIN) {
+      return res.status(403).json({
+        success: false,
+        message: 'Operations Admin cannot modify Super Admin accounts.'
+      });
+    }
+
+    // Protection 3: Promoting to Super Admin requires Primary Owner
+    if (newRole === ADMIN_ROLES.SUPER_ADMIN) {
+      const isActorOwner = await isPrimaryOwnerUser(req.adminUser || req.user);
+      if (!isActorOwner) {
+        return res.status(403).json({
+          success: false,
+          message: 'Only the Primary Owner can appoint or promote a Super Admin.'
+        });
+      }
+    }
+
+    // Protection 3.5: Demoting a Super Admin requires Primary Owner
+    if (targetRole === ADMIN_ROLES.SUPER_ADMIN && newRole !== ADMIN_ROLES.SUPER_ADMIN) {
+      const isActorOwner = await isPrimaryOwnerUser(req.adminUser || req.user);
+      if (!isActorOwner) {
+        return res.status(403).json({
+          success: false,
+          message: 'Only the Primary Owner can demote a Super Admin.'
+        });
+      }
+    }
+
     targetUser.adminRole = newRole;
+    // Immediate session invalidation: bump tokenVersion so updated role/permissions take immediate effect
+    targetUser.tokenVersion = (targetUser.tokenVersion || 0) + 1;
     if (mode !== 'in-memory-demo') {
       await targetUser.save();
     }
@@ -1788,15 +1904,7 @@ export async function updateTeamMemberStatus(req, res, next) {
 
     const targetRole = normalizeAdminRole(targetUser.adminRole);
 
-    // Protection 2: Operations Admin cannot modify Super Admin
-    if (actorRole === ADMIN_ROLES.OPERATIONS_ADMIN && targetRole === ADMIN_ROLES.SUPER_ADMIN) {
-      return res.status(403).json({
-        success: false,
-        message: 'Operations Admin cannot modify Super Admin accounts.'
-      });
-    }
-
-    // Protection 3: Last active Super Admin suspension safeguard
+    // Protection 1.5: Last active Super Admin suspension safeguard
     if (targetRole === ADMIN_ROLES.SUPER_ADMIN && status === 'suspended') {
       let remainingSuperAdmins = 0;
       if (mode === 'in-memory-demo') {
@@ -1822,9 +1930,39 @@ export async function updateTeamMemberStatus(req, res, next) {
       }
     }
 
+    // Protection 2: Primary Owner cannot be suspended
+    const isTargetPrimaryOwner = await isPrimaryOwnerUser(targetUser);
+    if (isTargetPrimaryOwner) {
+      return res.status(403).json({
+        success: false,
+        message: 'The Primary Owner cannot be suspended or deactivated.'
+      });
+    }
+
+    // Protection 2.5: Operations Admin cannot modify Super Admin
+    if (actorRole === ADMIN_ROLES.OPERATIONS_ADMIN && targetRole === ADMIN_ROLES.SUPER_ADMIN) {
+      return res.status(403).json({
+        success: false,
+        message: 'Operations Admin cannot modify Super Admin accounts.'
+      });
+    }
+
+    // Protection 2.8: Suspending a Super Admin requires Primary Owner
+    if (targetRole === ADMIN_ROLES.SUPER_ADMIN && status === 'suspended') {
+      const isActorOwner = await isPrimaryOwnerUser(req.adminUser || req.user);
+      if (!isActorOwner) {
+        return res.status(403).json({
+          success: false,
+          message: 'Only the Primary Owner can suspend a Super Admin.'
+        });
+      }
+    }
+
     targetUser.status = status;
     targetUser.suspendedReason = reason || '';
     targetUser.suspendedAt = status === 'suspended' ? new Date() : null;
+    // Immediate session invalidation: bump tokenVersion so suspended account cannot make requests
+    targetUser.tokenVersion = (targetUser.tokenVersion || 0) + 1;
 
     if (mode !== 'in-memory-demo') {
       await targetUser.save();
@@ -1847,6 +1985,158 @@ export async function updateTeamMemberStatus(req, res, next) {
       success: true,
       message: `Administrator account successfully ${status === 'suspended' ? 'suspended' : 'reactivated'}.`,
       user: redactSensitiveFields(userObj, actorRole)
+    });
+  } catch (error) {
+    next(error);
+  }
+}
+
+/**
+ * Revoke administrator role and access.
+ * Immediately invalidates all active sessions (bumps tokenVersion)
+ * and sets status to 'suspended' with reason.
+ * The Primary Owner CANNOT be revoked or suspended.
+ */
+export async function revokeTeamMemberAccess(req, res, next) {
+  try {
+    const { id } = req.params;
+    const { reason } = req.body || {};
+    const actorRole = normalizeAdminRole(req.user.adminRole);
+
+    // Protection 1: Self-revocation forbidden
+    if (String(req.user.id) === String(id) || String(req.user._id) === String(id)) {
+      return res.status(403).json({
+        success: false,
+        message: 'Administrators cannot revoke their own account or permissions.'
+      });
+    }
+
+    const mode = getDbMode();
+    let targetUser = null;
+
+    if (mode === 'in-memory-demo') {
+      targetUser = inMemoryStore.users?.find(
+        (u) => String(u._id) === String(id) || String(u.id) === String(id)
+      );
+    } else {
+      targetUser = await User.findById(id);
+    }
+
+    if (!targetUser || targetUser.role !== 'admin') {
+      return res.status(404).json({ success: false, message: 'Administrator account not found.' });
+    }
+
+    const targetRole = normalizeAdminRole(targetUser.adminRole);
+
+    // Protection 2: Primary Owner CANNOT be revoked or suspended
+    const isTargetPrimaryOwner = await isPrimaryOwnerUser(targetUser);
+    if (isTargetPrimaryOwner) {
+      return res.status(403).json({
+        success: false,
+        message: 'The Primary Owner cannot be revoked, demoted, or suspended.'
+      });
+    }
+
+    // Protection 2.5: Subordinate admins (e.g. Operations Admin) cannot revoke Super Admin
+    if (targetRole === ADMIN_ROLES.SUPER_ADMIN) {
+      const isActorOwner = await isPrimaryOwnerUser(req.adminUser || req.user);
+      if (!isActorOwner) {
+        return res.status(403).json({
+          success: false,
+          message: 'Only the Primary Owner can revoke Super Admin accounts.'
+        });
+      }
+    } else if (actorRole === ADMIN_ROLES.OPERATIONS_ADMIN && targetRole === ADMIN_ROLES.SUPER_ADMIN) {
+      return res.status(403).json({
+        success: false,
+        message: 'Operations Admin cannot revoke Super Admin accounts.'
+      });
+    }
+
+    // Protection 3: Last active Super Admin safeguard
+    if (targetRole === ADMIN_ROLES.SUPER_ADMIN) {
+      let remainingSuperAdmins = 0;
+      if (mode === 'in-memory-demo') {
+        remainingSuperAdmins = (inMemoryStore.users || []).filter(
+          (u) =>
+            isSuperAdminUser(u) &&
+            (u.status || 'active') === 'active' &&
+            String(u._id) !== String(id)
+        ).length;
+      } else {
+        remainingSuperAdmins = await User.countDocuments({
+          ...SUPER_ADMIN_MONGO_CRITERIA,
+          status: 'active',
+          _id: { $ne: targetUser._id }
+        });
+      }
+
+      if (remainingSuperAdmins === 0) {
+        return res.status(400).json({
+          success: false,
+          message: 'Cannot revoke the last active Super Admin.'
+        });
+      }
+    }
+
+    const revocationReason = reason?.trim() || 'Administrative access revoked by Administrator';
+    targetUser.status = 'suspended';
+    targetUser.suspendedReason = revocationReason;
+    targetUser.suspendedAt = new Date();
+    // Immediate token invalidation across all devices and active sessions
+    targetUser.tokenVersion = (targetUser.tokenVersion || 0) + 1;
+
+    if (mode !== 'in-memory-demo') {
+      await targetUser.save();
+    }
+
+    await recordAudit(req, {
+      action: 'ADMIN_ACCESS_REVOKED',
+      targetType: 'User',
+      targetId: String(targetUser._id),
+      outcome: 'SUCCESS',
+      reason: revocationReason,
+      metadata: {
+        targetEmail: targetUser.email,
+        targetRole,
+        revokedBy: req.user.email
+      }
+    });
+
+    const userObj = targetUser.toObject ? targetUser.toObject() : targetUser;
+    return res.status(200).json({
+      success: true,
+      message: `Administrative access for ${targetUser.email} has been revoked. All active sessions terminated.`,
+      user: redactSensitiveFields(userObj, actorRole)
+    });
+  } catch (error) {
+    next(error);
+  }
+}
+
+/**
+ * Check and return sanitized email provider status and connectivity.
+ */
+export async function getEmailStatus(req, res, next) {
+  try {
+    const status = getEmailProviderStatus();
+    let verified = false;
+    let verificationError = null;
+
+    if (status.configured) {
+      const ver = await verifyEmailProviderConnection();
+      verified = ver.verified;
+      verificationError = ver.error || null;
+    }
+
+    res.json({
+      success: true,
+      emailStatus: {
+        ...status,
+        verified,
+        verificationError,
+        database: getDbName()
+      }
     });
   } catch (error) {
     next(error);

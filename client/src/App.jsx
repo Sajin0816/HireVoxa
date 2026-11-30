@@ -42,6 +42,7 @@ import AdminSupportPage from './pages/admin/AdminSupportPage';
 import AdminAuditLogsPage from './pages/admin/AdminAuditLogsPage';
 import AdminReportsPage from './pages/admin/AdminReportsPage';
 import AdminSettingsPage from './pages/admin/AdminSettingsPage';
+import AdminSuperAdminsPage from './pages/admin/AdminSuperAdminsPage';
 import AdminBillingPage from './pages/admin/AdminBillingPage';
 import AdminTeamPage from './pages/admin/AdminTeamPage';
 import AdminCandidatesPage from './pages/admin/AdminCandidatesPage';
@@ -172,6 +173,8 @@ export default function App() {
             <Route path="reports" element={<AdminReportsPage />} />
             <Route path="billing" element={<AdminBillingPage />} />
             <Route path="settings" element={<AdminSettingsPage />} />
+            <Route path="settings/super-admins" element={<AdminSuperAdminsPage />} />
+            <Route path="super-admins" element={<AdminSuperAdminsPage />} />
           </Route>
 
           {/* 404 Fallback */}

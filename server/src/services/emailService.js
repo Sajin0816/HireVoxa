@@ -8,6 +8,9 @@
 
 import {
   getResendApiKey,
+  getSmtpConfig,
+  getEmailProviderType,
+  getEmailProviderStatus,
   isEmailConfigured,
   isEmailTestMode,
   getEmailFrom,
@@ -111,9 +114,63 @@ export async function resolveCandidate(candidateId, userId) {
   }
 }
 
+let cachedTransporter = null;
+
+/**
+ * Returns a cached Nodemailer SMTP transporter if SMTP is configured.
+ */
+export async function getTransporter() {
+  const smtpConfig = getSmtpConfig();
+  if (!smtpConfig) return null;
+  if (!cachedTransporter) {
+    const nodemailer = await import('nodemailer');
+    cachedTransporter = nodemailer.default.createTransport({
+      host: smtpConfig.host,
+      port: smtpConfig.port,
+      secure: smtpConfig.secure,
+      auth: {
+        user: smtpConfig.user,
+        pass: smtpConfig.pass
+      },
+      tls: {
+        rejectUnauthorized: true
+      }
+    });
+  }
+  return cachedTransporter;
+}
+
+/**
+ * Verifies live connection to the configured email provider without exposing credentials.
+ */
+export async function verifyEmailProviderConnection() {
+  const provider = getEmailProviderType();
+  if (provider === 'smtp') {
+    try {
+      const transporter = await getTransporter();
+      if (!transporter) {
+        return { success: false, provider: 'smtp', error: 'SMTP configuration invalid or incomplete.' };
+      }
+      await transporter.verify();
+      return { success: true, provider: 'smtp', message: 'SMTP connection verified successfully.' };
+    } catch (err) {
+      return { success: false, provider: 'smtp', error: `SMTP verification failed: ${err.message}` };
+    }
+  } else if (provider === 'resend') {
+    const apiKey = getResendApiKey();
+    if (!apiKey) {
+      return { success: false, provider: 'resend', error: 'Resend API key missing.' };
+    }
+    return { success: true, provider: 'resend', message: 'Resend API provider configured.' };
+  } else if (provider === 'test') {
+    return { success: true, provider: 'test', message: 'Email service active in test mode.' };
+  }
+  return { success: false, provider: 'none', error: 'Email provider not configured. Configure RESEND_API_KEY or SMTP credentials in your environment.' };
+}
+
 /**
  * Core transactional email dispatcher.
- * Handles deduplication, test mode interception, Resend REST API delivery,
+ * Handles deduplication, test mode interception, SMTP or Resend REST API delivery,
  * and fail-safe error isolation.
  *
  * @param {Object} options
@@ -131,7 +188,8 @@ export async function sendTransactionalEmail({
   html,
   text,
   eventType = 'GENERIC_NOTIFICATION',
-  entityId = ''
+  entityId = '',
+  bypassDedup = false
 }) {
   try {
     if (!to || typeof to !== 'string' || !to.includes('@')) {
@@ -146,24 +204,27 @@ export async function sendTransactionalEmail({
     const dedupKey = `${eventType}:${normalizedTo}:${entityId || ''}`;
     const now = Date.now();
 
-    // Deduplication check
-    cleanupDedupCache();
-    if (deduplicationCache.has(dedupKey)) {
-      const lastSent = deduplicationCache.get(dedupKey);
-      if (now - lastSent < DEDUP_WINDOW_MS) {
-        return {
-          success: true,
-          deduped: true,
-          tier: 'skipped-dedup',
-          message: `Suppressed duplicate email for ${eventType} to ${maskEmail(normalizedTo)} within ${DEDUP_WINDOW_MS / 1000}s`
-        };
+    // Deduplication check: only if provider is configured and not explicitly bypassed
+    if (!bypassDedup && (isEmailConfigured() || isEmailTestMode())) {
+      cleanupDedupCache();
+      if (deduplicationCache.has(dedupKey)) {
+        const lastSent = deduplicationCache.get(dedupKey);
+        if (now - lastSent < DEDUP_WINDOW_MS) {
+          return {
+            success: true,
+            deduped: true,
+            tier: 'skipped-dedup',
+            message: `Suppressed duplicate email for ${eventType} to ${maskEmail(normalizedTo)} within ${DEDUP_WINDOW_MS / 1000}s`
+          };
+        }
       }
+      deduplicationCache.set(dedupKey, now);
     }
-    deduplicationCache.set(dedupKey, now);
 
     const from = getEmailFrom();
     const apiKey = getResendApiKey();
     const testMode = isEmailTestMode();
+    const providerType = getEmailProviderType();
 
     // Tier 1 & 2: Event generated & queued
     const eventRecord = {
@@ -179,8 +240,8 @@ export async function sendTransactionalEmail({
       createdAt: new Date().toISOString()
     };
 
-    // If running in test mode or without Resend API key, intercept safely
-    if (testMode || !apiKey) {
+    // If running in test mode or test provider active, intercept safely
+    if (testMode || providerType === 'test') {
       emailHistory.push(eventRecord);
       return {
         success: true,
@@ -192,47 +253,92 @@ export async function sendTransactionalEmail({
       };
     }
 
-    // Tier 3: Dispatch to Resend REST API
-    const response = await fetch('https://api.resend.com/emails', {
-      method: 'POST',
-      headers: {
-        'Authorization': `Bearer ${apiKey}`,
-        'Content-Type': 'application/json'
-      },
-      body: JSON.stringify({
-        from,
-        to: [normalizedTo],
-        subject,
-        html,
-        text
-      })
-    });
+    // SMTP Provider delivery
+    if (providerType === 'smtp') {
+      try {
+        const transporter = await getTransporter();
+        if (!transporter) throw new Error('SMTP transporter initialization failed.');
+        const info = await transporter.sendMail({
+          from,
+          to: normalizedTo,
+          subject,
+          html,
+          text
+        });
+        eventRecord.id = info.messageId || eventRecord.id;
+        eventRecord.tier = 'delivered-smtp';
+        emailHistory.push(eventRecord);
+        return {
+          success: true,
+          id: eventRecord.id,
+          tier: 'delivered-smtp',
+          eventType,
+          to: normalizedTo
+        };
+      } catch (smtpErr) {
+        eventRecord.tier = 'failed';
+        eventRecord.error = smtpErr.message;
+        emailHistory.push(eventRecord);
+        return {
+          success: false,
+          tier: 'failed',
+          error: `SMTP delivery failed: ${smtpErr.message}`
+        };
+      }
+    }
 
-    const data = await response.json().catch(() => ({}));
+    // Resend REST API delivery
+    if (providerType === 'resend') {
+      const response = await fetch('https://api.resend.com/emails', {
+        method: 'POST',
+        headers: {
+          'Authorization': `Bearer ${apiKey}`,
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({
+          from,
+          to: [normalizedTo],
+          subject,
+          html,
+          text
+        })
+      });
 
-    if (!response.ok) {
-      const errorMsg = data.message || `Resend API returned HTTP ${response.status}`;
-      eventRecord.tier = 'failed';
-      eventRecord.error = errorMsg;
+      const data = await response.json().catch(() => ({}));
+
+      if (!response.ok) {
+        const errorMsg = data.message || `Resend API returned HTTP ${response.status}`;
+        eventRecord.tier = 'failed';
+        eventRecord.error = errorMsg;
+        emailHistory.push(eventRecord);
+        return {
+          success: false,
+          tier: 'failed',
+          error: errorMsg
+        };
+      }
+
+      eventRecord.id = data.id || eventRecord.id;
+      eventRecord.tier = 'accepted';
       emailHistory.push(eventRecord);
+
       return {
-        success: false,
-        tier: 'failed',
-        error: errorMsg
+        success: true,
+        id: data.id,
+        tier: 'accepted',
+        eventType,
+        to: normalizedTo
       };
     }
 
-    // Tier 4: Provider accepted
-    eventRecord.id = data.id || eventRecord.id;
-    eventRecord.tier = 'accepted';
+    // Fallback: Provider unconfigured
+    eventRecord.tier = 'blocked';
+    eventRecord.error = 'Email provider not configured';
     emailHistory.push(eventRecord);
-
     return {
-      success: true,
-      id: data.id,
-      tier: 'accepted',
-      eventType,
-      to: normalizedTo
+      success: false,
+      tier: 'blocked',
+      error: 'Email provider not configured. Configure RESEND_API_KEY or SMTP credentials in your environment.'
     };
   } catch (error) {
     return {
@@ -560,7 +666,7 @@ export async function sendApplicationStatusEmail({
 /**
  * Dispatches administrative invitation email with secure activation link.
  */
-export async function sendAdminInvitationEmail({ email, role, inviteUrl, inviterEmail, expiresHours = 48 }) {
+export async function sendAdminInvitationEmail({ email, role, inviteUrl, inviterEmail, expiresHours = 48, resend = false }) {
   try {
     const template = adminInvitationTemplate({
       email,
@@ -575,12 +681,17 @@ export async function sendAdminInvitationEmail({ email, role, inviteUrl, inviter
       subject: template.subject,
       html: template.html,
       text: template.text,
-      eventType: 'ADMIN_INVITATION',
-      entityId: `${email}:${role}`
+      eventType: resend ? 'ADMIN_INVITATION_RESEND' : 'ADMIN_INVITATION',
+      entityId: `${email}:${role}:${resend ? Date.now() : 'initial'}`,
+      bypassDedup: Boolean(resend)
     });
   } catch (err) {
     console.error('[EmailService] Error dispatching admin invitation email:', err.message);
-    return null;
+    return {
+      success: false,
+      tier: 'failed',
+      error: err.message
+    };
   }
 }
 

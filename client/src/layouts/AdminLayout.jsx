@@ -22,7 +22,8 @@ import {
   UserCheck,
   Calendar,
   Mail,
-  ShieldCheck
+  ShieldCheck,
+  Crown
 } from 'lucide-react';
 
 export default function AdminLayout() {
@@ -62,7 +63,9 @@ export default function AdminLayout() {
     analyst: { label: 'Read-only Analyst', color: 'bg-purple-500/10 text-purple-400 border-purple-500/30' }
   };
 
-  const currentBadge = roleBadgeConfig[adminRole] || roleBadgeConfig.super_admin;
+  const currentBadge = user?.isPrimaryOwner
+    ? { label: 'Primary Owner', color: 'bg-amber-500/20 text-amber-300 border-amber-500/40 ring-1 ring-amber-400/20' }
+    : (roleBadgeConfig[adminRole] || roleBadgeConfig.super_admin);
 
   const navItems = [
     { label: 'Overview', to: '/admin', end: true, icon: LayoutDashboard },
@@ -79,10 +82,19 @@ export default function AdminLayout() {
     { label: 'Support & Issues', to: '/admin/support', icon: LifeBuoy, permission: PERMISSIONS.VIEW_SUPPORT_TICKETS },
     { label: 'Audit Logs', to: '/admin/audit-logs', icon: ShieldAlert, permission: PERMISSIONS.VIEW_AUDIT_LOGS },
     { label: 'Reports & Exports', to: '/admin/reports', icon: FileSpreadsheet, permission: PERMISSIONS.EXPORT_REPORTS },
-    { label: 'Platform Settings', to: '/admin/settings', icon: Settings, permission: PERMISSIONS.VIEW_SETTINGS }
+    { label: 'Platform Settings', to: '/admin/settings', icon: Settings, permission: PERMISSIONS.VIEW_SETTINGS },
+    {
+      label: 'Super Admin Governance',
+      to: '/admin/settings/super-admins',
+      icon: Crown,
+      ownerOnly: true
+    }
   ];
 
-  const visibleNavItems = navItems.filter((item) => !item.permission || hasPermission(adminRole, item.permission));
+  const visibleNavItems = navItems.filter((item) => {
+    if (item.ownerOnly && !user?.isPrimaryOwner) return false;
+    return !item.permission || hasPermission(adminRole, item.permission);
+  });
 
   return (
     <div className="min-h-screen bg-[#090909] text-[#F5F5F5] flex flex-col md:flex-row font-sans">

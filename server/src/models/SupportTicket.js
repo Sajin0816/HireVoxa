@@ -48,8 +48,7 @@ const supportTicketSchema = new mongoose.Schema(
       }
     ],
     resolutionSummary: { type: String, default: '' },
-    resolvedAt: { type: Date, default: null },
-    isDemoRecord: { type: Boolean, default: false }
+    resolvedAt: { type: Date, default: null }
   },
   { timestamps: true }
 );

@@ -571,6 +571,108 @@ Tested on local full-stack (`http://localhost:5173`, backend `http://localhost:5
 7. `07_forgot_password_flow.png` (36.7 KB) — Public password recovery request screen (`/forgot-password`) with email input and security messaging.
 8. `08_reset_password_page.png` (33.3 KB) — Password reset page (`/reset-password#token=...`) with secure token extraction, new password confirmation, and input validation.
 
+---
+
+## 19. Multiple Super Admin Governance Architecture, Role Hierarchy & Platform Ownership Transfer Verification
+
+**Date:** November 15, 2026  
+**Auditor / Roles:** Senior Security Architect, Backend Engineer & Enterprise RBAC Specialist  
+**Safety Protocol:** Strict QA Database Isolation (`hirevoxa_qa`), zero writes to production `hirevoxa`, Primary Owner platform authority strictly preserved, zero credential leaks.  
+**Branch:** `feature/admin-panel`  
+
+### A. Ownership & Authority Architecture
+GitNexus introduces an authoritative dual-level administrative hierarchy:
+1. **`PRIMARY_OWNER` (`isPrimaryOwner: true`)**:
+   - The definitive platform authority and system owner.
+   - Holds exclusive capabilities to invite Additional Super Admins, revoke Additional Super Admin access, and transfer platform ownership.
+   - Immune to demotion, suspension, or modification by subordinate administrators.
+   - Guarded by dual-layer middleware (`requireAdmin` live database check + `requirePrimaryOwner`).
+2. **`SUPER_ADMIN` (`role: 'admin'`, `adminRole: 'super_admin'`, `isPrimaryOwner: false`)**:
+   - Broad operational administrative privileges across all platform resources: jobs, candidates, applications, interviews, employers, support tickets, billing, platform settings, and general team management.
+   - **Strictly Prohibited Actions**:
+     - Cannot remove, demote, suspend, or modify the Primary Owner.
+     - Cannot appoint or invite another Super Admin.
+     - Cannot access Super Admin Management or Platform Ownership Transfer (`/admin/super-admins`).
+     - Cannot transfer platform ownership.
+     - Cannot modify ownership recovery mechanisms.
+
+### B. Backend Endpoints & Authorization Matrix
+
+| Endpoint | Method | Required Role | Authorization Guard | Description |
+| :--- | :---: | :---: | :---: | :--- |
+| `/api/admin/super-admins` | `GET` | Primary Owner | `requireAdmin`, `requirePrimaryOwner` | Returns current Primary Owner, Additional Super Admins, pending invitations, and governance audit history. |
+| `/api/admin/super-admins/invite` | `POST` | Primary Owner | `requireAdmin`, `requirePrimaryOwner` | Re-authenticates Primary Owner password; generates single-use 32-byte crypto token (SHA-256 hash stored, 48h TTL); logs `SUPER_ADMIN_INVITED`. |
+| `/api/admin/super-admins/invitations/:id/resend` | `POST` | Primary Owner | `requireAdmin`, `requirePrimaryOwner` | Generates fresh token, resets expiry to 48 hours, logs `SUPER_ADMIN_INVITATION_RESENT`. |
+| `/api/admin/super-admins/invitations/:id` | `DELETE` | Primary Owner | `requireAdmin`, `requirePrimaryOwner` | Revokes pending invitation, logs `SUPER_ADMIN_INVITATION_REVOKED`. |
+| `/api/admin/super-admins/:id/revoke` | `POST` | Primary Owner | `requireAdmin`, `requirePrimaryOwner` | Re-authenticates Primary Owner password; blocks revoking Primary Owner; suspends account; bumps `tokenVersion` for immediate session revocation; logs `SUPER_ADMIN_REVOKED`. |
+| `/api/admin/super-admins/transfer-ownership` | `POST` | Primary Owner | `requireAdmin`, `requirePrimaryOwner` | High-security transfer requiring password + exact confirmation phrase `CONFIRM_TRANSFER_PLATFORM_OWNERSHIP`; flips `isPrimaryOwner: false` on predecessor and `isPrimaryOwner: true` on successor; logs `PRIMARY_OWNERSHIP_TRANSFERRED`. |
+
+### C. Automated Quality Assurance Results
+- **Multiple Super Admin Governance Suite:** `node --test server/tests/super_admin_governance.test.js` — **8 / 8 TESTS PASSED (100%)**.
+- **Admin RBAC & Access Security Suite:** `node --test server/tests/admin_rbac.test.js` — **28 / 28 TESTS PASSED (100%)**.
+- **Bootstrap & Recovery Suite:** `node --test server/tests/bootstrap_admin.test.js` — **12 / 12 TESTS PASSED (100%)**.
+- **Full Backend Test Suite:** `npm test` — **322 / 322 TESTS PASSED across 38 suites (100% pass rate in 52.4s, 0 failures, 0 flakes)**.
+- **Frontend Production Build:** `npm run build` — **EXIT CODE 0** (`dist/` compiled cleanly in 7.11s).
+- **Frontend Linter:** `oxlint` — **0 ERRORS (167 informational warnings)**.
+
+### D. Live Chrome Browser CDP Evidence Summary (`G:\HireVoxa_evidence\super_admin_governance\`)
+1. `01_super_admin_management_primary_owner_view.png` (218.2 KB) — Primary Owner view at `/admin/settings?tab=super-admins` displaying gold crown badge, "PRIMARY OWNER" label, active status, Primary Owner email (`qa+superadmin-1794506891360@example.com`), and authority description.
+2. `02_invite_super_admin_modal.png` (180.7 KB) — Modal form prompting for Administrator Name, Administrator Email, and Primary Owner Password Confirmation for authorization.
+3. `03_invitation_dispatched_and_pending.png` (201.8 KB) — Invitation successfully dispatched; invitation record created with role `super_admin` and status `pending` in `hirevoxa_qa.admininvitations`.
+4. `04_additional_superadmin_invitation_accepted.png` (155.4 KB) — Additional Super Admin accepting invitation at `/accept-invitation#token=...`, entering name and password, activating account with `isPrimaryOwner: false`.
+5. `05_additional_super_admin_restricted_view.png` (89.6 KB) — Additional Super Admin navigating to `/admin/super-admins`; blocked by "Primary Owner Authorization Required" banner; Invite button completely omitted; sidebar navigation omitted.
+6. `06_super_admin_revocation_and_audit_trail.png` (208.6 KB) — Primary Owner revoking Additional Super Admin access with password confirmation and reason; status updated to `suspended`; `hirevoxa_qa.auditlogs` displaying append-only records for `SUPER_ADMIN_INVITED`, `SUPER_ADMIN_INVITATION_ACCEPTED`, and `SUPER_ADMIN_REVOKED`.
+
+---
+
+## STAGE 10: MASTER ADMIN PANEL COMPLETION & SUPER ADMIN GOVERNANCE FINAL ACCEPTANCE
+
+**Audit Date:** November 16, 2026  
+**Target Database:** MongoDB Atlas (`hirevoxa_qa`)  
+**Production Isolation:** Fully preserved — zero connections to `hirevoxa`  
+**Milestone Status:** COMPLETED & ACCEPTED (325/325 backend tests, 0 lint errors, 0 build errors, 21 live browser acceptance workflows)
+
+### 1. Four Mandatory Security Findings Remediated & Verified:
+- **FIX 1 — Transaction-Safe Ownership Transfer:** Implemented MongoDB replica-set transaction (`mongoose.startSession()` + `session.withTransaction()`) in `superAdminController.js`. Atomically demotes predecessor, promotes successor, enforces single-owner invariant query inside session, and rolls back upon any error or concurrent conflict. (Status: `VERIFIED PASS`).
+- **FIX 2 — Database-Level Single-Owner Constraint:** Implemented partial unique index `{ isPrimaryOwner: 1 }, { unique: true, partialFilterExpression: { isPrimaryOwner: true } }` on `User.js`. Verified active on Atlas `hirevoxa_qa`. Enforces that at most 1 owner exists at the storage engine level. (Status: `VERIFIED PASS`).
+- **FIX 3 — Atomic Session Invalidation:** In ownership transfer, atomically increments `tokenVersion` on both predecessor and successor within transaction. Middleware immediately rejects prior JWTs with HTTP 401. (Status: `VERIFIED PASS`).
+- **FIX 4 — Strict QA Invitation Gating:** Enforced that copyable activation URLs (`inviteUrl`) are only returned when `NODE_ENV !== 'production' && getDbName() === 'hirevoxa_qa'`. In production or non-QA DBs, raw tokens and URLs are strictly suppressed. (Status: `VERIFIED PASS`).
+
+### 2. Full Test Suite & Code Quality Results:
+- **Full Backend Test Suite:** `npm --prefix server test` — **325 / 325 TESTS PASSED across 38 suites (100% pass rate in 54.88s, 0 failures, 0 flakes)**.
+- **Frontend Linter:** `npm --prefix client run lint` (`oxlint`) — **0 ERRORS** (167 informational warnings).
+- **Frontend Production Build:** `npm --prefix client run build` (`vite build`) — **EXIT CODE 0** (`dist/` compiled cleanly in 9.10s).
+
+### 3. Live Chrome Browser CDP Evidence (`G:\HireVoxa_evidence\final_admin_acceptance\`):
+1. `01_primary_owner_login.png` (155.6 KB) — Primary Owner authenticated via `/login`.
+2. `02_admin_overview_dashboard.png` (155.6 KB) — Admin Overview dashboard showing real QA data metrics.
+3. `03_super_admin_governance_primary_owner.png` (209.4 KB) — Primary Owner view with gold crown badge and governance controls.
+4. `04_invite_super_admin_modal.png` (180.5 KB) — Modal form prompting for Administrator Name, Email, and Owner Password confirmation.
+5. `05_invitation_dispatched_and_pending.png` (189.6 KB) — Invitation dispatched with role `super_admin` and status `pending`.
+6. `06_ownership_transfer_dialog.png` (210.9 KB) — Ownership transfer section with phrase validation warnings.
+7. `07_team_management.png` (164.4 KB) — Operational team roster (Operations, Recruiter, Support, Analyst).
+8. `08_approval_center.png` (100.4 KB) — Governance Approval Center for out-of-scope operational actions.
+9. `09_user_directory.png` (168.7 KB) — Comprehensive user directory with role and status filters.
+10. `10_candidates_directory.png` (181.8 KB) — Candidate oversight and talent profiles.
+11. `11_companies_verification.png` (201.9 KB) — Employer verification and company accounts.
+12. `12_job_moderation.png` (210.0 KB) — Job pipeline moderation and lifecycle controls.
+13. `13_hiring_oversight.png` (176.2 KB) — Candidate applications and stage tracking.
+14. `14_interviews_calendar.png` (163.8 KB) — Interview schedules across companies and candidates.
+15. `15_support_center.png` (133.5 KB) — Support ticket triage and resolution management.
+16. `16_revenue_billing.png` (134.8 KB) — Financial metrics, plan subscriptions, and billing logs.
+17. `17_audit_logs_trail.png` (179.5 KB) — Immutable append-only audit log trail.
+18. `18_platform_settings.png` (138.6 KB) — Platform policy toggles and system configurations.
+19. `19_responsive_tablet_overview.png` (153.0 KB) — Responsive layout verification on tablet viewport (768x1024).
+20. `20_responsive_mobile_overview.png` (42.7 KB) — Responsive layout verification on mobile viewport (375x812).
+21. `21_responsive_mobile_drawer_open.png` (52.4 KB) — Mobile navigation drawer verified functional.
+
+### 4. Primary Owner Onboarding Status:
+- Synthetic QA Primary Owner (`qa+superadmin-1794506891360@example.com`) preserved intact for automated tests.
+- Intended owner (`chimmatsingh59@gmail.com`) is documented in `docs/GITNEXUS_PRIMARY_OWNER_RECOVERY.md`.
+- Emergency recovery command prepared and held awaiting explicit user confirmation.
+
+
+
 
 
 

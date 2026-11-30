@@ -13,7 +13,7 @@ const allowedFields = [
   'yearsOfExperience', 'seniority', 'availability', 'employmentPreference',
   'compensationExpectation', 'summary', 'portfolioUrl', 'githubUrl', 'linkedinUrl',
   'desiredRole', 'desiredEmploymentType', 'desiredCompensation', 'startDate',
-  'workExperience', 'education', 'profileVisibility', 'onboardingCompleted'
+  'workExperience', 'education', 'profileVisibility'
 ];
 
 function profileCompleteness(profile) {
@@ -230,7 +230,7 @@ export async function uploadMyResume(req, res, next) {
     if (existing?.storageKey) await deleteResumeFile(existing.storageKey);
     res.status(201).json({ success: true, message: 'Resume uploaded securely.', mode: getDbMode(), storageMode: getResumeStorageMode(), data: publicResume(created) });
   } catch (error) {
-    if (savedFile?.storageKey) await deleteResumeFile(savedFile.storageKey).catch(() => {});
+    if (savedFile?.storageKey) await deleteResumeFile(savedFile.storageKey).catch(() => { });
     next(error);
   }
 }

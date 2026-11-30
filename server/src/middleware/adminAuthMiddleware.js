@@ -5,12 +5,14 @@ import { getDbMode, isDemoModeAllowed } from '../config/db.js';
 import {
   ADMIN_ROLES,
   PERMISSIONS,
+  OWNERSHIP_LEVELS,
   normalizeAdminRole,
   hasPermission,
-  redactSensitiveFields
+  redactSensitiveFields,
+  isPrimaryOwnerUser
 } from '../config/permissions.js';
 
-export { ADMIN_ROLES, PERMISSIONS, normalizeAdminRole, hasPermission, redactSensitiveFields };
+export { ADMIN_ROLES, PERMISSIONS, OWNERSHIP_LEVELS, normalizeAdminRole, hasPermission, redactSensitiveFields, isPrimaryOwnerUser };
 
 /**
  * Ensures user has an active platform admin role via live database check on EVERY request.
@@ -36,7 +38,7 @@ export const requireAdmin = async (req, res, next) => {
     let liveUser = null;
 
     if (mode === 'mongodb') {
-      liveUser = await User.findById(req.user.id).select('status role adminRole email name');
+      liveUser = await User.findById(req.user.id).select('status role adminRole email name isPrimaryOwner tokenVersion');
     } else if (mode === 'in-memory-demo' && isDemoModeAllowed()) {
       liveUser = inMemoryStore.users?.find(
         (u) => String(u._id) === String(req.user.id) || String(u.id) === String(req.user.id)
@@ -75,6 +77,8 @@ export const requireAdmin = async (req, res, next) => {
     req.user.role = liveUser.role;
     req.user.adminRole = normalizedRole;
     req.user.status = liveUser.status;
+    const isOwner = await isPrimaryOwnerUser(liveUser);
+    req.user.isPrimaryOwner = Boolean(liveUser.isPrimaryOwner || isOwner);
     req.adminUser = liveUser;
 
     next();
@@ -206,6 +210,48 @@ export const requireAdminWrite = (req, res, next) => {
   if (currentAdminRole === ADMIN_ROLES.ANALYST) {
     const error = 'Access denied: Read-only Analysts cannot perform state-mutating operations.';
     return res.status(403).json({ success: false, error, message: error });
+  }
+
+  next();
+};
+
+/**
+ * Enforces that only the verified Primary Owner can perform the operation.
+ * Additional Super Admins, subordinate administrators, and unauthorized accounts are strictly blocked.
+ */
+export const requirePrimaryOwner = async (req, res, next) => {
+  if (!req.user || req.user.role !== 'admin') {
+    const error = 'Access denied: platform administration privileges required.';
+    return res.status(403).json({ success: false, error, message: error });
+  }
+
+  if (req.user.status === 'suspended') {
+    const error = 'Admin account is suspended. Access revoked.';
+    return res.status(403).json({ success: false, error, message: error });
+  }
+
+  const isOwner = req.user.isPrimaryOwner || (await isPrimaryOwnerUser(req.adminUser || req.user));
+  if (!isOwner) {
+    const error = 'Access denied: Primary Owner authorization required. Additional Super Admins cannot perform this action.';
+    await logAdminAction({
+      req,
+      action: 'UNAUTHORIZED_PRIMARY_OWNER_ACCESS',
+      targetType: 'System',
+      outcome: 'denied',
+      reason: error,
+      details: {
+        path: req.originalUrl || req.path,
+        method: req.method,
+        actorEmail: req.user.email,
+        actorAdminRole: req.user.adminRole
+      }
+    });
+
+    return res.status(403).json({
+      success: false,
+      error,
+      message: error
+    });
   }
 
   next();

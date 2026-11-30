@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { api } from '../../services/api';
 import { useAuth } from '../../context/AuthContext';
 import {
@@ -8,11 +9,16 @@ import {
   RefreshCw,
   Lock,
   AlertTriangle,
-  CheckCircle2
+  CheckCircle2,
+  Crown
 } from 'lucide-react';
+import AdminSuperAdminsPage from './AdminSuperAdminsPage';
 
 export default function AdminSettingsPage() {
   const { user: currentUser } = useAuth();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const activeTab = searchParams.get('tab') === 'super-admins' ? 'super-admins' : 'policies';
+
   const [settings, setSettings] = useState({
     allowCompanyRegistration: true,
     requireJobModeration: false,
@@ -23,7 +29,7 @@ export default function AdminSettingsPage() {
   const [saving, setSaving] = useState(false);
   const [feedback, setFeedback] = useState({ text: '', type: '' });
 
-  const isOwner = currentUser?.adminRole === 'owner';
+  const isOwner = Boolean(currentUser?.isPrimaryOwner || currentUser?.adminRole === 'owner');
 
   const fetchSettings = async () => {
     setLoading(true);
@@ -80,7 +86,7 @@ export default function AdminSettingsPage() {
   }
 
   return (
-    <div className="space-y-6 max-w-3xl">
+    <div className="space-y-6 max-w-4xl">
       {/* Title */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
@@ -89,11 +95,11 @@ export default function AdminSettingsPage() {
             <span>Platform Administrative Settings</span>
           </h1>
           <p className="text-xs text-zinc-400 mt-1">
-            Global governance policies, registration gateways, and candidate application review policies.
+            Global governance policies, registration gateways, and platform ownership administration.
           </p>
         </div>
 
-        {!isOwner && (
+        {!isOwner && activeTab === 'policies' && (
           <div className="flex items-center gap-2 text-xs text-amber-300 bg-amber-500/10 border border-amber-500/30 px-3 py-1.5 rounded-lg">
             <Lock className="w-3.5 h-3.5 text-amber-400" />
             <span>Owner Authorization Required</span>
@@ -101,16 +107,54 @@ export default function AdminSettingsPage() {
         )}
       </div>
 
-      {feedback.text && (
-        <div className={`p-4 rounded-xl text-xs flex items-center gap-2.5 ${
-          feedback.type === 'success'
-            ? 'bg-emerald-500/10 text-emerald-300 border border-emerald-500/30'
-            : 'bg-rose-500/10 text-rose-300 border border-rose-500/30'
-        }`}>
-          {feedback.type === 'success' ? <CheckCircle2 className="w-4 h-4 shrink-0" /> : <AlertTriangle className="w-4 h-4 shrink-0" />}
-          <span>{feedback.text}</span>
-        </div>
-      )}
+      {/* Settings Navigation Tabs */}
+      <div className="flex border-b border-[#262626] gap-6 text-xs sm:text-sm">
+        <button
+          type="button"
+          onClick={() => setSearchParams({})}
+          className={`pb-3 font-semibold transition-colors border-b-2 flex items-center gap-2 cursor-pointer ${
+            activeTab === 'policies'
+              ? 'border-emerald-500 text-white'
+              : 'border-transparent text-zinc-400 hover:text-zinc-200'
+          }`}
+        >
+          <Settings className="w-4 h-4" />
+          <span>Platform Policies</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setSearchParams({ tab: 'super-admins' })}
+          className={`pb-3 font-semibold transition-colors border-b-2 flex items-center gap-2 cursor-pointer ${
+            activeTab === 'super-admins'
+              ? 'border-amber-500 text-amber-300'
+              : 'border-transparent text-zinc-400 hover:text-zinc-200'
+          }`}
+        >
+          <Crown className="w-4 h-4 text-amber-400" />
+          <span>Super Admin Management</span>
+          {currentUser?.isPrimaryOwner && (
+            <span className="px-1.5 py-0.5 rounded text-[10px] bg-amber-500/20 text-amber-300 border border-amber-500/40">
+              Owner
+            </span>
+          )}
+        </button>
+      </div>
+
+      {activeTab === 'super-admins' ? (
+        <AdminSuperAdminsPage />
+      ) : (
+        <>
+          {feedback.text && (
+            <div className={`p-4 rounded-xl text-xs flex items-center gap-2.5 ${
+              feedback.type === 'success'
+                ? 'bg-emerald-500/10 text-emerald-300 border border-emerald-500/30'
+                : 'bg-rose-500/10 text-rose-300 border border-rose-500/30'
+            }`}>
+              {feedback.type === 'success' ? <CheckCircle2 className="w-4 h-4 shrink-0" /> : <AlertTriangle className="w-4 h-4 shrink-0" />}
+              <span>{feedback.text}</span>
+            </div>
+          )}
 
       {/* Settings Form */}
       <form noValidate onSubmit={handleSave} className="bg-[#141414] border border-[#262626] rounded-xl p-6 space-y-6">
@@ -198,6 +242,8 @@ export default function AdminSettingsPage() {
           </div>
         )}
       </form>
+        </>
+      )}
     </div>
   );
 }

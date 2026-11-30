@@ -41,6 +41,7 @@ const userSchema = new mongoose.Schema(
     },
     joinedDate: { type: String, default: '' },
     isDemoRecord: { type: Boolean, default: false },
+    isPrimaryOwner: { type: Boolean, default: false },
     failedLoginAttempts: { type: Number, default: 0 },
     lockoutUntil: { type: Date, default: null },
     settings: {
@@ -58,8 +59,15 @@ const userSchema = new mongoose.Schema(
   { timestamps: true }
 );
 
+// Database-level single-owner constraint: partial unique index permits unlimited non-owners
+// but strictly prevents more than one document with isPrimaryOwner: true
+userSchema.index({ isPrimaryOwner: 1 }, { unique: true, partialFilterExpression: { isPrimaryOwner: true } });
+
 // Validate that admin accounts always possess an explicit canonical adminRole on creation or role modification
 userSchema.pre('validate', function (next) {
+  if (this.isPrimaryOwner && this.role !== 'admin') {
+    return next(new Error('Only platform administrators can possess isPrimaryOwner privileges.'));
+  }
   if (this.role === 'admin') {
     if (this.isNew || this.isModified('role') || this.isModified('adminRole')) {
       const canonicalRoles = ['super_admin', 'operations_admin', 'recruiter', 'support_admin', 'analyst'];

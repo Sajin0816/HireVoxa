@@ -60,6 +60,7 @@ export const defaultUsers = [
     password: defaultHashedPassword,
     role: 'admin',
     adminRole: 'owner',
+    isPrimaryOwner: true,
     status: 'active',
     companyName: 'Hirevoxa Ops',
     companyId: '',
@@ -466,6 +467,10 @@ class InMemoryStore {
   async findAdminInvitations() {
     assertDemoAllowed();
     return [...this.invitations];
+  }
+
+  get adminInvitations() {
+    return this.invitations;
   }
 
   async updateAdminInvitation(id, updates) {

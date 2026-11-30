@@ -29,9 +29,23 @@ const adminInvitationSchema = new mongoose.Schema(
     },
     status: {
       type: String,
-      enum: ['pending', 'accepted', 'revoked'],
+      enum: ['pending', 'delivered', 'delivery_failed', 'accepted', 'revoked', 'expired'],
       default: 'pending',
       index: true
+    },
+    deliveryStatus: {
+      type: String,
+      enum: ['pending', 'delivered', 'failed', 'blocked'],
+      default: 'pending',
+      index: true
+    },
+    deliveryError: {
+      type: String,
+      default: ''
+    },
+    lastDeliveredAt: {
+      type: Date,
+      default: null
     },
     invitedBy: {
       type: mongoose.Schema.Types.ObjectId,

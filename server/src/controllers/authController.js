@@ -56,6 +56,7 @@ const generateToken = (user) => {
       email: user.email,
       role: user.role,
       adminRole: user.adminRole || (user.role === 'admin' ? 'owner' : undefined),
+      isPrimaryOwner: Boolean(user.isPrimaryOwner),
       status: user.status || 'active',
       name: user.name,
       companyName: user.companyName,
@@ -332,7 +333,13 @@ export const getMe = async (req, res, next) => {
     if (isMongo) {
       const user = await User.findById(req.user.id).select('-password');
       if (!user) return res.status(404).json({ success: false, error: 'User not found.' });
-      return res.json({ success: true, user });
+      const userObj = user.toObject();
+      if (userObj.role === 'admin') {
+        const { isPrimaryOwnerUser } = await import('../config/permissions.js');
+        const isOwner = await isPrimaryOwnerUser(user);
+        userObj.isPrimaryOwner = Boolean(user.isPrimaryOwner || isOwner);
+      }
+      return res.json({ success: true, user: userObj });
     } else {
       if (!isDemoModeAllowed()) {
         return res.status(503).json({
@@ -343,6 +350,11 @@ export const getMe = async (req, res, next) => {
       const user = await inMemoryStore.findUserById(req.user.id);
       if (!user) return res.status(404).json({ success: false, error: 'User not found.' });
       const { password: _, ...userSafe } = user;
+      if (userSafe.role === 'admin') {
+        const { isPrimaryOwnerUser } = await import('../config/permissions.js');
+        const isOwner = await isPrimaryOwnerUser(user);
+        userSafe.isPrimaryOwner = Boolean(user.isPrimaryOwner || isOwner);
+      }
       return res.json({ success: true, user: userSafe });
     }
   } catch (err) {
@@ -511,11 +523,13 @@ export const acceptInvitation = async (req, res, next) => {
           companyName: 'Hirevoxa Ops'
         });
         adminUser.adminRole = invitation.role;
+        adminUser.isPrimaryOwner = false;
       } else {
         if (name) adminUser.name = name.trim();
         adminUser.password = await bcrypt.hash(password, 10);
         adminUser.role = 'admin';
         adminUser.adminRole = invitation.role;
+        adminUser.isPrimaryOwner = false;
         adminUser.status = 'active';
       }
     } else {
@@ -526,6 +540,7 @@ export const acceptInvitation = async (req, res, next) => {
           password, // Hashed by pre('save') hook
           role: 'admin',
           adminRole: invitation.role,
+          isPrimaryOwner: false,
           status: 'active',
           companyName: 'Hirevoxa Ops',
           companyId: ''
@@ -536,9 +551,23 @@ export const acceptInvitation = async (req, res, next) => {
         adminUser.password = password; // Hashed by pre('save') hook
         adminUser.role = 'admin';
         adminUser.adminRole = invitation.role;
+        adminUser.isPrimaryOwner = false;
         adminUser.status = 'active';
         await adminUser.save();
       }
+    }
+
+    if (invitation.role === ADMIN_ROLES.SUPER_ADMIN) {
+      const { logAdminAction } = await import('../middleware/adminAuthMiddleware.js');
+      await logAdminAction({
+        req,
+        action: 'SUPER_ADMIN_INVITATION_ACCEPTED',
+        targetType: 'User',
+        targetId: String(adminUser._id || adminUser.id),
+        outcome: 'success',
+        reason: 'Additional Super Admin activated their account via single-use invitation token.',
+        details: { email: adminUser.email, role: adminUser.adminRole }
+      });
     }
 
     const authToken = generateToken(adminUser);

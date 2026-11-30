@@ -3,6 +3,7 @@ import { protect } from '../middleware/authMiddleware.js';
 import {
   requireAdmin,
   requirePermission,
+  requirePrimaryOwner,
   PERMISSIONS
 } from '../middleware/adminAuthMiddleware.js';
 import {
@@ -35,6 +36,8 @@ import {
   revokeTeamInvitation,
   updateTeamMemberRole,
   updateTeamMemberStatus,
+  revokeTeamMemberAccess,
+  getEmailStatus,
   getAdminCandidates,
   getAdminCandidateById,
   getAdminInterviews,
@@ -46,11 +49,27 @@ import {
   decideApprovalRequest,
   getSuperAdminActivityDashboard
 } from '../controllers/adminController.js';
+import {
+  listSuperAdmins,
+  inviteSuperAdmin,
+  resendSuperAdminInvitation,
+  revokeSuperAdminInvitation,
+  revokeSuperAdminAccess,
+  transferPlatformOwnership
+} from '../controllers/superAdminController.js';
 
 const router = express.Router();
 
 // Apply auth protection & live admin database verification to all admin routes
 router.use(protect, requireAdmin);
+
+// Super Admin Governance & Multi-Super-Admin Management (PRIMARY OWNER ONLY)
+router.get('/super-admins', requirePrimaryOwner, listSuperAdmins);
+router.post('/super-admins/invite', requirePrimaryOwner, inviteSuperAdmin);
+router.post('/super-admins/invitations/:id/resend', requirePrimaryOwner, resendSuperAdminInvitation);
+router.delete('/super-admins/invitations/:id', requirePrimaryOwner, revokeSuperAdminInvitation);
+router.post('/super-admins/:id/revoke', requirePrimaryOwner, revokeSuperAdminAccess);
+router.post('/super-admins/transfer-ownership', requirePrimaryOwner, transferPlatformOwnership);
 
 // Overview Dashboard
 router.get('/summary', requirePermission(PERMISSIONS.VIEW_OPERATIONAL_ANALYTICS), getAdminSummary);
@@ -63,6 +82,11 @@ router.post('/team/invitations/:id/resend', requirePermission(PERMISSIONS.INVITE
 router.delete('/team/invitations/:id', requirePermission(PERMISSIONS.REVOKE_ADMIN), revokeTeamInvitation);
 router.patch('/team/:id/role', requirePermission(PERMISSIONS.CHANGE_ADMIN_ROLES), updateTeamMemberRole);
 router.patch('/team/:id/status', requirePermission(PERMISSIONS.REVOKE_ADMIN), updateTeamMemberStatus);
+router.post('/team/:id/revoke', requirePermission(PERMISSIONS.REVOKE_ADMIN), revokeTeamMemberAccess);
+router.delete('/team/:id', requirePermission(PERMISSIONS.REVOKE_ADMIN), revokeTeamMemberAccess);
+
+// Email Provider Connectivity & Configuration Health Check
+router.get('/email-status', requirePermission(PERMISSIONS.VIEW_SETTINGS), getEmailStatus);
 
 // Super Admin Approval Center & Governance Workflow (CRITICAL GOVERNANCE MODULE)
 router.post('/approval-requests', createApprovalRequest);

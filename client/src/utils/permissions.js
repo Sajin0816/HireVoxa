@@ -11,7 +11,14 @@ export const ADMIN_ROLES = Object.freeze({
   ANALYST: 'analyst'
 });
 
+export const OWNERSHIP_LEVELS = Object.freeze({
+  PRIMARY_OWNER: 'primary_owner',
+  SUPER_ADMIN: 'super_admin'
+});
+
 export const PERMISSIONS = Object.freeze({
+  MANAGE_SUPER_ADMINS: 'manage_super_admins',
+  TRANSFER_OWNERSHIP: 'transfer_ownership',
   MANAGE_TEAM: 'manage_team',
   INVITE_ADMIN: 'invite_admin',
   REVOKE_ADMIN: 'revoke_admin',
@@ -115,4 +122,13 @@ export function hasPermission(adminRole, permission) {
   const permissions = ROLE_PERMISSIONS[normalizedRole] || [];
   return permissions.includes(permission);
 }
+
+export function isPrimaryOwner(user) {
+  if (!user) return false;
+  if (user.role !== 'admin') return false;
+  const normalized = normalizeAdminRole(user.adminRole);
+  if (normalized !== ADMIN_ROLES.SUPER_ADMIN) return false;
+  return Boolean(user.isPrimaryOwner);
+}
+
 

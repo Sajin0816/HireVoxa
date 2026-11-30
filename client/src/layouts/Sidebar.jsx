@@ -16,18 +16,15 @@ import {
   MessageSquare,
   BarChart3,
   FileText,
-  LogOut,
-  HelpCircle
+  LogOut
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import LogoutModal from '../components/common/LogoutModal';
-import SupportModal from '../components/common/SupportModal';
 
 export default function Sidebar({ collapsed, setCollapsed, counts = {} }) {
   const { logout } = useAuth();
   const navigate = useNavigate();
   const [showLogoutModal, setShowLogoutModal] = useState(false);
-  const [showSupportModal, setShowSupportModal] = useState(false);
   const [isLoggingOut, setIsLoggingOut] = useState(false);
 
   const handleOpenLogout = () => {
@@ -104,9 +101,8 @@ export default function Sidebar({ collapsed, setCollapsed, counts = {} }) {
   return (
     <>
       <aside
-        className={`fixed top-0 left-0 h-screen bg-[#101010] border-r border-[#303030] z-40 transition-all duration-300 flex flex-col justify-between select-none ${
-          collapsed ? 'w-20' : 'w-64'
-        }`}
+        className={`fixed top-0 left-0 h-screen bg-[#101010] border-r border-[#303030] z-40 transition-all duration-300 flex flex-col justify-between select-none ${collapsed ? 'w-20' : 'w-64'
+          }`}
       >
         {/* Top Brand Header */}
         <div>
@@ -144,10 +140,9 @@ export default function Sidebar({ collapsed, setCollapsed, counts = {} }) {
                 to={item.path}
                 end={item.end}
                 className={({ isActive }) =>
-                  `flex items-center justify-between px-3.5 py-2.5 rounded-2xl text-sm font-semibold border transition-all duration-200 ${
-                    isActive
-                      ? 'bg-[#202020] text-[#FFFFFF] border-[#303030] shadow-sm'
-                      : 'border-transparent text-[#8E8E8E] hover:text-[#EDEDED] hover:bg-[#171717] hover:border-[#222222]'
+                  `flex items-center justify-between px-3.5 py-2.5 rounded-2xl text-sm font-semibold border transition-all duration-200 ${isActive
+                    ? 'bg-[#202020] text-[#FFFFFF] border-[#303030] shadow-sm'
+                    : 'border-transparent text-[#8E8E8E] hover:text-[#EDEDED] hover:bg-[#171717] hover:border-[#222222]'
                   }`
                 }
                 title={collapsed ? item.name : undefined}
@@ -180,10 +175,9 @@ export default function Sidebar({ collapsed, setCollapsed, counts = {} }) {
                 key={item.name}
                 to={item.path}
                 className={({ isActive }) =>
-                  `flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-medium border transition-all duration-200 ${
-                    isActive
-                      ? 'bg-[#202020] text-white border-[#303030] shadow-sm'
-                      : 'border-transparent text-[#8E8E8E] hover:text-[#EDEDED] hover:bg-[#171717] hover:border-[#222222]'
+                  `flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-medium border transition-all duration-200 ${isActive
+                    ? 'bg-[#202020] text-white border-[#303030] shadow-sm'
+                    : 'border-transparent text-[#8E8E8E] hover:text-[#EDEDED] hover:bg-[#171717] hover:border-[#222222]'
                   }`
                 }
                 title={collapsed ? item.name : undefined}
@@ -197,16 +191,6 @@ export default function Sidebar({ collapsed, setCollapsed, counts = {} }) {
 
         {/* Footer Controls */}
         <div className="p-3 border-t border-[#303030] space-y-1.5">
-          <button
-            type="button"
-            onClick={() => setShowSupportModal(true)}
-            className="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium text-[#8E8E8E] hover:text-[#FFFFFF] hover:bg-[#171717] transition-colors cursor-pointer"
-            title={collapsed ? "Help & Support" : undefined}
-          >
-            <HelpCircle className="w-4 h-4 shrink-0 text-emerald-400" />
-            {!collapsed && <span>Help & Support</span>}
-          </button>
-
           <Link
             to="/"
             className="flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium text-[#8E8E8E] hover:text-[#FFFFFF] hover:bg-[#171717] transition-colors"
@@ -227,12 +211,6 @@ export default function Sidebar({ collapsed, setCollapsed, counts = {} }) {
           </button>
         </div>
       </aside>
-
-      {/* Support & Help Modal */}
-      <SupportModal
-        isOpen={showSupportModal}
-        onClose={() => setShowSupportModal(false)}
-      />
 
       {/* Global Logout Confirmation Modal */}
       <LogoutModal
