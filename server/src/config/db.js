@@ -33,6 +33,14 @@ export function isPreviewDeployment() {
   if (process.env.VERCEL === '1' && process.env.VERCEL_ENV && process.env.VERCEL_ENV !== 'production') {
     return true;
   }
+  if (process.env.VERCEL_GIT_COMMIT_REF && !['main', 'master'].includes(process.env.VERCEL_GIT_COMMIT_REF)) {
+    return true;
+  }
+  // In authentic Vercel Production (VERCEL_ENV === 'production' on main/master),
+  // Vercel still populates VERCEL_BRANCH_URL and deployment-specific VERCEL_URL.
+  if (process.env.VERCEL_ENV === 'production') {
+    return false;
+  }
   if (process.env.VERCEL_BRANCH_URL && typeof process.env.VERCEL_BRANCH_URL === 'string') {
     return true;
   }
@@ -41,9 +49,6 @@ export function isPreviewDeployment() {
     if (!vUrl.includes('hirevoxa-server.vercel.app') && vUrl.includes('vercel.app')) {
       return true;
     }
-  }
-  if (process.env.VERCEL_GIT_COMMIT_REF && !['main', 'master'].includes(process.env.VERCEL_GIT_COMMIT_REF)) {
-    return true;
   }
   return false;
 }
