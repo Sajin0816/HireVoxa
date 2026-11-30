@@ -200,6 +200,7 @@ export default function AdminTeamPage() {
 
   // Generate Replacement Invitation Link
   const handleReplaceInvitation = async (id) => {
+    setError('');
     try {
       const res = await apiRequest(`/admin/invitations/${id}/replace`, {
         method: 'POST'
@@ -220,7 +221,7 @@ export default function AdminTeamPage() {
       setTimeout(() => setSuccessToast(''), 5000);
       fetchTeamData();
     } catch (err) {
-      alert(err.message || 'Failed to generate replacement invitation.');
+      setError(err.message || 'Failed to generate replacement invitation.');
     }
   };
 

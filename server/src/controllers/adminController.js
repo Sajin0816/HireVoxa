@@ -1517,6 +1517,18 @@ export async function resendTeamInvitation(req, res, next) {
       });
     }
 
+    // Governance Guard: Only the Primary Owner can replace a Super Admin invitation (checked against DB record)
+    const targetInviteRole = normalizeAdminRole(invite.role);
+    if (targetInviteRole === ADMIN_ROLES.SUPER_ADMIN) {
+      const isOwner = await isPrimaryOwnerUser(req.adminUser || req.user);
+      if (!isOwner) {
+        return res.status(403).json({
+          success: false,
+          message: 'Only the Primary Owner can replace a Super Admin invitation.'
+        });
+      }
+    }
+
     if (invite.status === 'accepted') {
       return res.status(400).json({
         success: false,

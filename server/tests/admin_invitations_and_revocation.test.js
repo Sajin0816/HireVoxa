@@ -573,4 +573,130 @@ describe('Admin Invitations, Email Delivery Honesty & Role Revocation Suite', ()
     const matchingUsers = inMemoryStore.users.filter(u => u.email === 'concurrent-admin@example.com');
     assert.equal(matchingUsers.length, 1);
   });
+
+  test('18. Only Primary Owner can replace a Super Admin invitation; unauthorized requests leave invitation and audit unchanged', async () => {
+    // 1. Primary Owner creates a super_admin invitation
+    const createRes = await request(app)
+      .post('/api/admin/invitations')
+      .set('Authorization', `Bearer ${primaryOwnerToken}`)
+      .send({
+        email: 'invited-super-admin@example.com',
+        role: ADMIN_ROLES.SUPER_ADMIN,
+        inviterPassword: 'password123'
+      });
+    assert.equal(createRes.status, 201);
+    const inviteId = createRes.body.invitation.id;
+    const originalUrl = createRes.body.inviteUrl;
+
+    const beforeRecord = { ...inMemoryStore.adminInvitations.find(i => String(i._id) === String(inviteId)) };
+    const beforeAuditCount = inMemoryStore.auditLogs.filter(a => a.action === 'ADMIN_INVITATION_REPLACED').length;
+
+    // 2. Provision an Additional Super Admin (non-Primary Owner), Recruiter, Support Admin
+    const addSuper = await inMemoryStore.createUser({
+      name: 'Additional Super',
+      email: 'add-super-replace@hirevoxa.internal',
+      password: 'Password#2026!',
+      role: 'admin',
+      companyName: 'GitNexus Ops'
+    });
+    addSuper.adminRole = ADMIN_ROLES.SUPER_ADMIN;
+    addSuper.isPrimaryOwner = false;
+
+    const recUser = await inMemoryStore.createUser({
+      name: 'Recruiter Replace',
+      email: 'rec-replace@hirevoxa.internal',
+      password: 'Password#2026!',
+      role: 'admin',
+      companyName: 'GitNexus Ops'
+    });
+    recUser.adminRole = ADMIN_ROLES.RECRUITER;
+
+    const supUser = await inMemoryStore.createUser({
+      name: 'Support Replace',
+      email: 'sup-replace@hirevoxa.internal',
+      password: 'Password#2026!',
+      role: 'admin',
+      companyName: 'GitNexus Ops'
+    });
+    supUser.adminRole = ADMIN_ROLES.SUPPORT_ADMIN;
+
+    const addSuperLogin = await request(app).post('/api/auth/login').send({ email: addSuper.email, password: 'Password#2026!' });
+    const recLogin = await request(app).post('/api/auth/login').send({ email: recUser.email, password: 'Password#2026!' });
+    const supLogin = await request(app).post('/api/auth/login').send({ email: supUser.email, password: 'Password#2026!' });
+
+    const unauthorizedTokens = [
+      { label: 'Additional Super Admin', token: addSuperLogin.body.token },
+      { label: 'Operations Admin', token: opsAdminToken },
+      { label: 'Recruiter', token: recLogin.body.token },
+      { label: 'Support Admin', token: supLogin.body.token },
+      { label: 'Analyst', token: analystToken }
+    ];
+
+    // 3. All unauthorized callers must receive 403 (even if tampering body.role)
+    for (const caller of unauthorizedTokens) {
+      const attempt = await request(app)
+        .post(`/api/admin/invitations/${inviteId}/replace`)
+        .set('Authorization', `Bearer ${caller.token}`)
+        .send({ role: ADMIN_ROLES.OPERATIONS_ADMIN });
+
+      assert.equal(attempt.status, 403, `${caller.label} should be rejected with 403`);
+    }
+
+    // 4. Verify DB record & audit logs remained completely untouched
+    const afterUnauthorized = inMemoryStore.adminInvitations.find(i => String(i._id) === String(inviteId));
+    assert.equal(afterUnauthorized.tokenHash, beforeRecord.tokenHash);
+    assert.equal(new Date(afterUnauthorized.expiresAt).getTime(), new Date(beforeRecord.expiresAt).getTime());
+    assert.equal(afterUnauthorized.status, beforeRecord.status);
+    assert.equal(
+      inMemoryStore.auditLogs.filter(a => a.action === 'ADMIN_INVITATION_REPLACED').length,
+      beforeAuditCount
+    );
+
+    // 5. Primary Owner CAN replace the Super Admin invitation -> rotates token & logs audit
+    const ownerReplace = await request(app)
+      .post(`/api/admin/invitations/${inviteId}/replace`)
+      .set('Authorization', `Bearer ${primaryOwnerToken}`);
+    assert.equal(ownerReplace.status, 200);
+    assert.equal(ownerReplace.body.success, true);
+    assert.ok(ownerReplace.body.inviteUrl);
+    assert.notEqual(ownerReplace.body.inviteUrl, originalUrl);
+
+    const afterOwner = inMemoryStore.adminInvitations.find(i => String(i._id) === String(inviteId));
+    assert.notEqual(afterOwner.tokenHash, beforeRecord.tokenHash);
+    assert.equal(
+      inMemoryStore.auditLogs.filter(a => a.action === 'ADMIN_INVITATION_REPLACED' && String(a.targetId) === String(inviteId)).length,
+      1
+    );
+  });
+
+  test('19. Additional Super Admin can still replace ordinary (non-super-admin) administrator invitations', async () => {
+    const addSuper = await inMemoryStore.createUser({
+      name: 'Additional Super 2',
+      email: 'add-super-ord@hirevoxa.internal',
+      password: 'Password#2026!',
+      role: 'admin',
+      companyName: 'GitNexus Ops'
+    });
+    addSuper.adminRole = ADMIN_ROLES.SUPER_ADMIN;
+    addSuper.isPrimaryOwner = false;
+
+    const addSuperLogin = await request(app).post('/api/auth/login').send({ email: addSuper.email, password: 'Password#2026!' });
+    assert.equal(addSuperLogin.status, 200);
+
+    const createRes = await request(app)
+      .post('/api/admin/invitations')
+      .set('Authorization', `Bearer ${addSuperLogin.body.token}`)
+      .send({
+        email: 'ordinary-ops@example.com',
+        role: ADMIN_ROLES.OPERATIONS_ADMIN
+      });
+    assert.equal(createRes.status, 201);
+
+    const replaceRes = await request(app)
+      .post(`/api/admin/invitations/${createRes.body.invitation.id}/replace`)
+      .set('Authorization', `Bearer ${addSuperLogin.body.token}`);
+    assert.equal(replaceRes.status, 200);
+    assert.ok(replaceRes.body.inviteUrl);
+    assert.notEqual(replaceRes.body.inviteUrl, createRes.body.inviteUrl);
+  });
 });
